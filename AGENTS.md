@@ -16,6 +16,8 @@
 - PyPI配布名は`kagayoi-audiosr`、Python import名とCLI名は`audiosr`である。
   配布名を変更するときは`setup.py`、READMEの導入手順、package metadataテストを同期する。
 - Librosaは1系を`requirements.txt`と`setup.py`で同期し、Python 3.14で解決可能に保つ。
+- NumPyの上限`<2.6`は依存更新でも、Numbaの正式版が対応するまで維持する。外すと古いNumba betaが
+  解決されてLibrosaのimportが失敗する。
 - 製品バージョンの正本は`setup.py`の`VERSION`。明示的なバージョン依頼時だけ更新し、
   READMEの現行版表記、CHANGELOG、メタデータテストを同期する。
 - lock fileは現在コミットしていない。新しいpackage managerやlock形式へ移行するときは、

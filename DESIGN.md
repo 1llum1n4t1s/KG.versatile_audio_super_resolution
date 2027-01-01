@@ -52,7 +52,8 @@
   `ddim_eta`は有限の非負値で、`ddim`にだけ作用する。
 - timestep spacingは`uniform` / `trailing` / `quad`のいずれかで、既定は`uniform`。
   `trailing`はstep数によらず最ノイズtimestepから開始する。
-- samplerを変えてもnetwork評価回数はstep数と一致させ、到達する終端SNRも同じalpha列に揃える。
+- `ddim`と`dpmpp2m`はnetwork評価回数をstep数と一致させ、同じalpha列で終端SNRを揃える。`ddpm`はstep数と
+  spacingの指定によらず全1000 stepを辿る。
 - 同じseedと入力は再現可能にしつつ、Gradioの別batch・別チャンネルは異なる生成seedを使う。
   低域filterの種類は記録・チャンネル単位で固定し、chunk境界では変えない。
 - 公開入口の任意整数seedは2の32乗を法として正規化し、同じ剰余なら同じ乱数系列を使う。

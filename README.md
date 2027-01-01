@@ -84,7 +84,7 @@ audiosr -i long_recording.wav --chunking --chunk_duration 15 --overlap_duration 
 | `--lora` | off | Codec-restoration adapter; requires the exact training base and configuration. See [adapter usage](docs/lora_training.md#apply-an-adapter). |
 | `-d`, `--device` | `auto` | `auto`, `cpu`, `cuda`, `cuda:N`, or `mps`. |
 | `--ddim_steps` | `50` | Sampling steps, 1 to 1000. More steps usually take longer. |
-| `--sampler` | `ddim` | `ddim`, `dpmpp2m`, or `ddpm`. `ddpm` ignores `--ddim_steps` and always runs 1000 steps. |
+| `--sampler` | `ddim` | `ddim`, `dpmpp2m`, or `ddpm`. `ddpm` always runs 1000 steps with `trailing` spacing, ignoring `--ddim_steps` and `--discretize`. |
 | `--ddim_eta` | `1.0` | `ddim` only: `0.0` is deterministic, `1.0` is fully ancestral. |
 | `--discretize` | `uniform` | Timestep spacing: `uniform`, `trailing`, or `quad`. |
 | `--preserve_input_rate` | off | Write at the input's own rate instead of 48 kHz. |
@@ -127,7 +127,7 @@ From a source checkout:
 python app.py
 ```
 
-Open the printed local URL. The demo offers both checkpoints, guidance scale, DDIM steps, seeds, and GPU chunk batching (default 1; larger batches use more memory). The active model is cached until you select another.
+Open the printed local URL. The demo offers both checkpoints, guidance scale, DDIM steps, timestep spacing, seeds, and GPU chunk batching (default 1; larger batches use more memory). The active model is cached until you select another.
 
 ## Troubleshooting
 
