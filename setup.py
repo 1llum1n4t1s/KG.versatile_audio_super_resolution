@@ -10,15 +10,12 @@
 9/6/21 5:16 PM   Haohe Liu      1.0         None
 """
 
-# !/usr/bin/env python
-# -*- coding: utf-8 -*-
 
 import io
 import os
 
 from setuptools import find_packages, setup
 
-# Package meta-data.
 NAME = "kagayoi-audiosr"
 DESCRIPTION = "Versatile audio super-resolution for speech, music, and sound."
 URL = "https://github.com/1llum1n4t1s/KG.versatile_audio_super_resolution"
@@ -29,17 +26,16 @@ MAINTAINER_EMAIL = "contact@kagayoi.com"
 REQUIRES_PYTHON = ">=3.14,<3.15"
 VERSION = "1.0.5"
 
-# What packages are required for this module to be executed?
 REQUIRED = [
     "torch>=2.12",
     "torchaudio>=2.11",
     "torchvision>=0.27",
     "tqdm>=4.70.1",
-    "gradio>=6.31.0,<7",
+    "gradio>=6.34.0,<7",
     "pyyaml>=6.0.3",
     "einops>=0.8.2",
     "chardet>=7.7.0",
-    "numpy>=2.5.4,<3",
+    "numpy>=2.5.4,<2.6",
     "soundfile>=0.14",
     "librosa>=1,<2",
     "scipy>=1.18.1,<2",
@@ -49,7 +45,7 @@ REQUIRED = [
     "torchlibrosa>=0.1",
     "transformers>=5.22.1,<6",
     "huggingface-hub>=2.4.0,<3",
-    "Pillow>=12.3,<13",
+    "Pillow>=13,<14",
     "requests>=2.34.2,<3",
     "scikit-learn>=1.9.1,<2",
     "progressbar2>=4.6,<5",
@@ -60,27 +56,19 @@ REQUIRED = [
     "safetensors>=0.8,<1",
 ]
 
-# What packages are optional?
 EXTRAS = {
     "test": ["pytest>=9.2.0,<10"],
 }
 
-# The rest you shouldn't have to touch too much :)
-# ------------------------------------------------
-# Except, perhaps the License and Trove Classifiers!
-# If you do change the License, remember to change the Trove Classifier for that!
 
 here = os.path.abspath(os.path.dirname(__file__))
 
-# Import the README and use it as the long-description.
-# Note: this will only work if 'README.md' is present in your MANIFEST.in file!
 try:
     with io.open(os.path.join(here, "README.md"), encoding="utf-8") as f:
         long_description = "\n" + f.read()
 except FileNotFoundError:
     long_description = DESCRIPTION
 
-# Where the magic happens:
 setup(
     name=NAME,
     version=VERSION,
