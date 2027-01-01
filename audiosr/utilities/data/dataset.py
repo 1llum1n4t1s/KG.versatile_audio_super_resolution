@@ -20,7 +20,7 @@ class AudioDataset(Dataset):
         split="train",
         waveform_only=False,
         add_ons=[],
-        dataset_json_path=None,  #
+        dataset_json_path=None,
     ):
         """
         Dataset that manages audio recordings
@@ -29,7 +29,7 @@ class AudioDataset(Dataset):
         """
         self.config = config
         self.split = split
-        self.pad_wav_start_sample = 0  # If none, random choose
+        self.pad_wav_start_sample = 0
         self.trim_wav = False
         self.waveform_only = waveform_only
         self.add_ons = [eval(x) for x in add_ons]
@@ -37,7 +37,6 @@ class AudioDataset(Dataset):
 
         self.build_setting_parameters()
 
-        # For an external dataset
         if dataset_json_path is not None:
             assert type(dataset_json_path) == str
             print("Load metadata from %s" % dataset_json_path)
@@ -63,25 +62,20 @@ class AudioDataset(Dataset):
             waveform,
             stft,
             log_mel_spec,
-            label_vector,  # the one-hot representation of the audio class
-            # the metadata of the sampled audio file and the mixup audio file (if exist)
+            label_vector,
             (datum, mix_datum),
             random_start,
         ) = self.feature_extraction(index)
         text = self.get_sample_text_caption(datum, mix_datum, label_vector)
 
         data = {
-            "text": text,  # list
+            "text": text,
             "fname": self.text_to_filename(text)
             if (len(fname) == 0)
-            else fname,  # list
-            # tensor, [batchsize, class_num]
+            else fname,
             "label_vector": "" if (label_vector is None) else label_vector.float(),
-            # tensor, [batchsize, 1, samples_num]
             "waveform": "" if (waveform is None) else waveform.float(),
-            # tensor, [batchsize, t-steps, f-bins]
             "stft": "" if (stft is None) else stft.float(),
-            # tensor, [batchsize, t-steps, mel-bins]
             "log_mel_spec": "" if (log_mel_spec is None) else log_mel_spec.float(),
             "duration": self.duration,
             "sampling_rate": self.sampling_rate,
@@ -105,7 +99,6 @@ class AudioDataset(Dataset):
         return self.metadata_root[dataset]
 
     def get_dataset_metadata_path(self, dataset, key):
-        # key: train, test, val, class_label_indices
         try:
             if dataset in self.metadata_root["metadata"]["path"].keys():
                 return self.metadata_root["metadata"]["path"][dataset][key]
@@ -113,7 +106,6 @@ class AudioDataset(Dataset):
             raise ValueError(
                 'Dataset %s does not metadata "%s" specified' % (dataset, key)
             )
-            # return None
 
     def __len__(self):
         return len(self.data)
@@ -126,7 +118,6 @@ class AudioDataset(Dataset):
             )
             index = random.randint(0, len(self.data) - 1)
 
-        # Read wave file and extract feature
         while True:
             try:
                 label_indices = np.zeros(self.label_num, dtype=np.float32)
@@ -143,7 +134,6 @@ class AudioDataset(Dataset):
                     for label_str in datum["labels"].split(","):
                         label_indices[int(self.index_dict[label_str])] = 1.0
 
-                # If the key "label" is not in the metadata, return all zero vector
                 label_indices = torch.FloatTensor(label_indices)
                 break
             except Exception as e:
@@ -153,10 +143,7 @@ class AudioDataset(Dataset):
                 )
                 continue
 
-        # The filename of the wav file
         fname = datum["wav"]
-        # t_step = log_mel_spec.size(0)
-        # waveform = torch.FloatTensor(waveform[..., : int(self.hopsize * t_step)])
         waveform = torch.FloatTensor(waveform)
 
         return (
@@ -169,30 +156,8 @@ class AudioDataset(Dataset):
             random_start,
         )
 
-    # def augmentation(self, log_mel_spec):
-    #     assert torch.min(log_mel_spec) < 0
-    #     log_mel_spec = log_mel_spec.exp()
-
-    #     log_mel_spec = torch.transpose(log_mel_spec, 0, 1)
-    #     # this is just to satisfy new torchaudio version.
-    #     log_mel_spec = log_mel_spec.unsqueeze(0)
-    #     if self.freqm != 0:
-    #         log_mel_spec = self.frequency_masking(log_mel_spec, self.freqm)
-    #     if self.timem != 0:
-    #         log_mel_spec = self.time_masking(
-    #             log_mel_spec, self.timem)  # self.timem=0
-
-    #     log_mel_spec = (log_mel_spec + 1e-7).log()
-    #     # squeeze back
-    #     log_mel_spec = log_mel_spec.squeeze(0)
-    #     log_mel_spec = torch.transpose(log_mel_spec, 0, 1)
-    #     return log_mel_spec
-
     def build_setting_parameters(self):
-        # Read from the json config
         self.melbins = self.config["preprocessing"]["mel"]["n_mel_channels"]
-        # self.freqm = self.config["preprocessing"]["mel"]["freqm"]
-        # self.timem = self.config["preprocessing"]["mel"]["timem"]
         self.sampling_rate = self.config["preprocessing"]["audio"]["sampling_rate"]
         self.hopsize = self.config["preprocessing"]["stft"]["hop_length"]
         self.duration = self.config["preprocessing"]["audio"]["duration"]
@@ -200,18 +165,8 @@ class AudioDataset(Dataset):
 
         self.mixup = self.config["augmentation"]["mixup"]
 
-        # Calculate parameter derivations
-        # self.waveform_sample_length = int(self.target_length * self.hopsize)
-
-        # if (self.config["balance_sampling_weight"]):
-        #     self.samples_weight = np.loadtxt(
-        #         self.config["balance_sampling_weight"], delimiter=","
-        #     )
-
         if "train" not in self.split:
             self.mixup = 0.0
-            # self.freqm = 0
-            # self.timem = 0
 
     def _relative_path_to_absolute_path(self, metadata, dataset_name):
         root_path = self.get_dataset_root_path(dataset_name)
@@ -260,12 +215,6 @@ class AudioDataset(Dataset):
             self.config["preprocessing"]["mel"]["mel_fmin"],
             self.config["preprocessing"]["mel"]["mel_fmax"],
         )
-        # self.stft_transform = torchaudio.transforms.Spectrogram(
-        #     n_fft=1024, hop_length=160
-        # )
-        # self.melscale_transform = torchaudio.transforms.MelScale(
-        #     sample_rate=16000, n_stft=1024 // 2 + 1, n_mels=64
-        # )
 
     def build_id_to_label(self):
         id2label = {}
@@ -288,22 +237,7 @@ class AudioDataset(Dataset):
 
     def resample(self, waveform, sr):
         waveform = torchaudio.functional.resample(waveform, sr, self.sampling_rate)
-        # waveform = librosa.resample(waveform, sr, self.sampling_rate)
         return waveform
-
-        # if sr == 16000:
-        #     return waveform
-        # if sr == 32000 and self.sampling_rate == 16000:
-        #     waveform = waveform[::2]
-        #     return waveform
-        # if sr == 48000 and self.sampling_rate == 16000:
-        #     waveform = waveform[::3]
-        #     return waveform
-        # else:
-        #     raise ValueError(
-        #         "We currently only support 16k audio generation. You need to resample you audio file to 16k, 32k, or 48k: %s, %s"
-        #         % (sr, self.sampling_rate)
-        #     )
 
     def normalize_wav(self, waveform):
         waveform = np.nan_to_num(
@@ -311,13 +245,12 @@ class AudioDataset(Dataset):
         )
         waveform = waveform - np.mean(waveform)
         waveform = waveform / (np.max(np.abs(waveform)) + 1e-8)
-        return waveform * 0.5  # Manually limit the maximum amplitude into 0.5
+        return waveform * 0.5
 
     def random_segment_wav(self, waveform, target_length):
         waveform_length = waveform.shape[-1]
         assert waveform_length > 100, "Waveform is too short, %s" % waveform_length
 
-        # Too short
         if (waveform_length - target_length) <= 0:
             return waveform, 0
 
@@ -331,7 +264,6 @@ class AudioDataset(Dataset):
         if waveform_length == target_length:
             return waveform
 
-        # Pad
         temp_wav = np.zeros((1, target_length), dtype=np.float32)
         if self.pad_wav_start_sample is None:
             rand_start = int(self.random_uniform(0, target_length - waveform_length))
@@ -376,7 +308,6 @@ class AudioDataset(Dataset):
         return waveform[start:end]
 
     def read_wav_file(self, filename):
-        # waveform, sr = librosa.load(filename, sr=None, mono=True) # 4 times slower
         waveform, sr = load_audio(filename)
 
         waveform, random_start = self.random_segment_wav(
@@ -384,7 +315,6 @@ class AudioDataset(Dataset):
         )
 
         waveform = self.resample(waveform, sr)
-        # random_start = int(random_start * (self.sampling_rate / sr))
 
         waveform = waveform.numpy()[0, ...]
 
@@ -418,12 +348,9 @@ class AudioDataset(Dataset):
             random_start = 0
 
         mix_lambda = 0.0
-        # log_mel_spec, stft = self.wav_feature_extraction_torchaudio(waveform) # this line is faster, but this implementation is not aligned with HiFi-GAN
         if not self.waveform_only:
             log_mel_spec, stft = self.wav_feature_extraction(waveform)
         else:
-            # Load waveform data only
-            # Use zero array to keep the format unified
             log_mel_spec, stft = None, None
 
         return log_mel_spec, stft, mix_lambda, waveform, random_start
@@ -434,7 +361,6 @@ class AudioDataset(Dataset):
             text += " " + self.label_indices_to_text(mix_datum, label_indices)
         return text
 
-    # This one is significantly slower than "wav_feature_extraction_torchaudio" if num_worker > 1
     def wav_feature_extraction(self, waveform):
         waveform = waveform[0, ...]
         waveform = torch.FloatTensor(waveform)
@@ -447,25 +373,9 @@ class AudioDataset(Dataset):
         log_mel_spec, stft = self.pad_spec(log_mel_spec), self.pad_spec(stft)
         return log_mel_spec, stft
 
-    # @profile
-    # def wav_feature_extraction_torchaudio(self, waveform):
-    #     waveform = waveform[0, ...]
-    #     waveform = torch.FloatTensor(waveform)
-
-    #     stft = self.stft_transform(waveform)
-    #     mel_spec = self.melscale_transform(stft)
-    #     log_mel_spec = torch.log(mel_spec + 1e-7)
-
-    #     log_mel_spec = torch.FloatTensor(log_mel_spec.T)
-    #     stft = torch.FloatTensor(stft.T)
-
-    #     log_mel_spec, stft = self.pad_spec(log_mel_spec), self.pad_spec(stft)
-    #     return log_mel_spec, stft
-
     def pad_spec(self, log_mel_spec):
         n_frames = log_mel_spec.shape[0]
         p = self.target_length - n_frames
-        # cut and pad
         if p > 0:
             m = torch.nn.ZeroPad2d((0, 0, 0, p))
             log_mel_spec = m(log_mel_spec)
@@ -491,7 +401,6 @@ class AudioDataset(Dataset):
             return self._read_datum_caption(datum)
         elif "label" in datum.keys():
             name_indices = torch.where(label_indices > 0.1)[0]
-            # description_header = "This audio contains the sound of "
             description_header = ""
             labels = ""
             for id, each in enumerate(name_indices):
@@ -501,7 +410,7 @@ class AudioDataset(Dataset):
                     labels += "%s, " % self.num2label[int(each)]
             return description_header + labels
         else:
-            return ""  # TODO, if both label and caption are not provided, return empty string
+            return ""
 
     def random_uniform(self, start, end):
         val = torch.rand(1).item()

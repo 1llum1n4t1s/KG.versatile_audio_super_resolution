@@ -29,7 +29,7 @@ class VisionTransformer(timm.models.vision_transformer.VisionTransformer):
             norm_layer = kwargs["norm_layer"]
             embed_dim = kwargs["embed_dim"]
             self.fc_norm = norm_layer(embed_dim)
-        del self.norm  # remove the original norm
+        del self.norm
         self.mask_2d = mask_2d
         self.use_custom_patch = use_custom_patch
 
@@ -40,7 +40,7 @@ class VisionTransformer(timm.models.vision_transformer.VisionTransformer):
         cls_token = self.cls_token + self.pos_embed[:, :1, :]
         cls_tokens = cls_token.expand(
             B, -1, -1
-        )  # stole cls_tokens impl from Phil Wang, thanks
+        )
         x = torch.cat((cls_tokens, x), dim=1)
         x = self.pos_drop(x)
 
@@ -48,7 +48,7 @@ class VisionTransformer(timm.models.vision_transformer.VisionTransformer):
             x = blk(x)
 
         if self.global_pool:
-            x = x[:, 1:, :].mean(dim=1)  # global pool without cls token
+            x = x[:, 1:, :].mean(dim=1)
             outcome = self.fc_norm(x)
         else:
             x = self.norm(x)
@@ -62,25 +62,21 @@ class VisionTransformer(timm.models.vision_transformer.VisionTransformer):
         Per-sample shuffling is done by argsort random noise.
         x: [N, L, D], sequence
         """
-        N, L, D = x.shape  # batch, length, dim
+        N, L, D = x.shape
         len_keep = int(L * (1 - mask_ratio))
 
-        noise = torch.rand(N, L, device=x.device)  # noise in [0, 1]
+        noise = torch.rand(N, L, device=x.device)
 
-        # sort noise for each sample
         ids_shuffle = torch.argsort(
             noise, dim=1
-        )  # ascend: small is keep, large is remove
+        )
         ids_restore = torch.argsort(ids_shuffle, dim=1)
 
-        # keep the first subset
         ids_keep = ids_shuffle[:, :len_keep]
         x_masked = torch.gather(x, dim=1, index=ids_keep.unsqueeze(-1).repeat(1, 1, D))
 
-        # generate the binary mask: 0 is keep, 1 is remove
         mask = torch.ones([N, L], device=x.device)
         mask[:, :len_keep] = 0
-        # unshuffle to get the binary mask
         mask = torch.gather(mask, dim=1, index=ids_restore)
 
         return x_masked, mask, ids_restore
@@ -93,64 +89,41 @@ class VisionTransformer(timm.models.vision_transformer.VisionTransformer):
         x: [N, L, D], sequence
         """
 
-        N, L, D = x.shape  # batch, length, dim
+        N, L, D = x.shape
         if self.use_custom_patch:
-            # # for AS
-            T = 101  # 64,101
-            F = 12  # 8,12
-            # # for ESC
-            # T=50
-            # F=12
-            # for SPC
-            # T=12
-            # F=12
+            T = 101
+            F = 12
         else:
-            # ## for AS
             T = 64
             F = 8
-            # ## for ESC
-            # T=32
-            # F=8
-            ## for SPC
-            # T=8
-            # F=8
 
-        # mask T
         x = x.reshape(N, T, F, D)
         len_keep_T = int(T * (1 - mask_t_prob))
-        noise = torch.rand(N, T, device=x.device)  # noise in [0, 1]
-        # sort noise for each sample
+        noise = torch.rand(N, T, device=x.device)
         ids_shuffle = torch.argsort(
             noise, dim=1
-        )  # ascend: small is keep, large is remove
+        )
         ids_keep = ids_shuffle[:, :len_keep_T]
         index = ids_keep.unsqueeze(-1).unsqueeze(-1).repeat(1, 1, F, D)
-        # x_masked = torch.gather(x, dim=1, index=index)
-        # x_masked = x_masked.reshape(N,len_keep_T*F,D)
-        x = torch.gather(x, dim=1, index=index)  # N, len_keep_T(T'), F, D
+        x = torch.gather(x, dim=1, index=index)
 
-        # mask F
-        # x = x.reshape(N, T, F, D)
-        x = x.permute(0, 2, 1, 3)  # N T' F D => N F T' D
+        x = x.permute(0, 2, 1, 3)
         len_keep_F = int(F * (1 - mask_f_prob))
-        noise = torch.rand(N, F, device=x.device)  # noise in [0, 1]
-        # sort noise for each sample
+        noise = torch.rand(N, F, device=x.device)
         ids_shuffle = torch.argsort(
             noise, dim=1
-        )  # ascend: small is keep, large is remove
+        )
         ids_keep = ids_shuffle[:, :len_keep_F]
-        # index = ids_keep.unsqueeze(-1).unsqueeze(-1).repeat(1, 1, T, D)
         index = ids_keep.unsqueeze(-1).unsqueeze(-1).repeat(1, 1, len_keep_T, D)
         x_masked = torch.gather(x, dim=1, index=index)
-        x_masked = x_masked.permute(0, 2, 1, 3)  # N F' T' D => N T' F' D
-        # x_masked = x_masked.reshape(N,len_keep*T,D)
+        x_masked = x_masked.permute(0, 2, 1, 3)
         x_masked = x_masked.reshape(N, len_keep_F * len_keep_T, D)
 
         return x_masked, None, None
 
     def forward_features_mask(self, x, mask_t_prob, mask_f_prob):
-        B = x.shape[0]  # 4,1,1024,128
-        x = self.patch_embed(x)  # 4, 512, 768
+        B = x.shape[0]
+        x = self.patch_embed(x)
 
         x = x + self.pos_embed[:, 1:, :]
         if self.random_masking_2d:
@@ -162,12 +135,11 @@ class VisionTransformer(timm.models.vision_transformer.VisionTransformer):
         x = torch.cat((cls_tokens, x), dim=1)
         x = self.pos_drop(x)
 
-        # apply Transformer blocks
         for blk in self.blocks:
             x = blk(x)
 
         if self.global_pool:
-            x = x[:, 1:, :].mean(dim=1)  # global pool without cls token
+            x = x[:, 1:, :].mean(dim=1)
             outcome = self.fc_norm(x)
         else:
             x = self.norm(x)
@@ -175,7 +147,6 @@ class VisionTransformer(timm.models.vision_transformer.VisionTransformer):
 
         return outcome
 
-    # overwrite original timm
     def forward(self, x, v=None, mask_t_prob=0.0, mask_f_prob=0.0):
         if mask_t_prob > 0.0 or mask_f_prob > 0.0:
             x = self.forward_features_mask(

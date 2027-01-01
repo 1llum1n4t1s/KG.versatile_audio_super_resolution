@@ -47,7 +47,6 @@ class Bottleneck(nn.Module):
     def __init__(self, inplanes, planes, stride=1):
         super().__init__()
 
-        # all conv layers have stride 1. an avgpool is performed after the second convolution when stride > 1
         self.conv1 = nn.Conv2d(inplanes, planes, 1, bias=False)
         self.bn1 = nn.BatchNorm2d(planes)
 
@@ -64,7 +63,6 @@ class Bottleneck(nn.Module):
         self.stride = stride
 
         if stride > 1 or inplanes != planes * Bottleneck.expansion:
-            # downsampling layer is prepended with an avgpool, and the subsequent convolution has stride 1
             self.downsample = nn.Sequential(
                 OrderedDict(
                     [
@@ -117,9 +115,9 @@ class AttentionPool2d(nn.Module):
     def forward(self, x):
         x = x.reshape(x.shape[0], x.shape[1], x.shape[2] * x.shape[3]).permute(
             2, 0, 1
-        )  # NCHW -> (HW)NC
-        x = torch.cat([x.mean(dim=0, keepdim=True), x], dim=0)  # (HW+1)NC
-        x = x + self.positional_embedding[:, None, :].to(x.dtype)  # (HW+1)NC
+        )
+        x = torch.cat([x.mean(dim=0, keepdim=True), x], dim=0)
+        x = x + self.positional_embedding[:, None, :].to(x.dtype)
         x, _ = F.multi_head_attention_forward(
             query=x,
             key=x,
@@ -160,7 +158,6 @@ class ModifiedResNet(nn.Module):
         self.output_dim = output_dim
         self.image_size = image_size
 
-        # the 3-layer stem
         self.conv1 = nn.Conv2d(
             3, width // 2, kernel_size=3, stride=2, padding=1, bias=False
         )
@@ -174,14 +171,13 @@ class ModifiedResNet(nn.Module):
         self.avgpool = nn.AvgPool2d(2)
         self.relu = nn.ReLU(inplace=True)
 
-        # residual layers
-        self._inplanes = width  # this is a *mutable* variable used during construction
+        self._inplanes = width
         self.layer1 = self._make_layer(width, layers[0])
         self.layer2 = self._make_layer(width * 2, layers[1], stride=2)
         self.layer3 = self._make_layer(width * 4, layers[2], stride=2)
         self.layer4 = self._make_layer(width * 8, layers[3], stride=2)
 
-        embed_dim = width * 32  # the ResNet feature dimension
+        embed_dim = width * 32
         self.attnpool = AttentionPool2d(image_size // 32, embed_dim, heads, output_dim)
 
         self.init_parameters()
@@ -248,7 +244,6 @@ class LayerNorm(nn.LayerNorm):
 
 
 class QuickGELU(nn.Module):
-    # NOTE This is slower than nn.GELU or nn.SiLU and uses more GPU memory
     def forward(self, x: torch.Tensor):
         return x * torch.sigmoid(1.702 * x)
 
@@ -341,9 +336,9 @@ class VisualTransformer(nn.Module):
             param.requires_grad = False
 
     def forward(self, x: torch.Tensor):
-        x = self.conv1(x)  # shape = [*, width, grid, grid]
-        x = x.reshape(x.shape[0], x.shape[1], -1)  # shape = [*, width, grid ** 2]
-        x = x.permute(0, 2, 1)  # shape = [*, grid ** 2, width]
+        x = self.conv1(x)
+        x = x.reshape(x.shape[0], x.shape[1], -1)
+        x = x.permute(0, 2, 1)
         x = torch.cat(
             [
                 self.class_embedding.to(x.dtype)
@@ -353,13 +348,13 @@ class VisualTransformer(nn.Module):
                 x,
             ],
             dim=1,
-        )  # shape = [*, grid ** 2 + 1, width]
+        )
         x = x + self.positional_embedding.to(x.dtype)
         x = self.ln_pre(x)
 
-        x = x.permute(1, 0, 2)  # NLD -> LND
+        x = x.permute(1, 0, 2)
         x = self.text_branch(x)
-        x = x.permute(1, 0, 2)  # LND -> NLD
+        x = x.permute(1, 0, 2)
 
         x = self.ln_post(x[:, 0, :])
 
@@ -376,26 +371,24 @@ class CLAPVisionCfg:
     patch_size: int = 16
     image_size: Union[Tuple[int, int], int] = 224
     timm_model_name: str = (
-        None  # a valid model name overrides layers, width, patch_size
+        None
     )
     timm_model_pretrained: bool = (
-        False  # use (imagenet) pretrained weights for named model
+        False
     )
     timm_pool: str = (
-        "avg"  # feature pooling for timm model ('abs_attn', 'rot_attn', 'avg', '')
+        "avg"
     )
     timm_proj: str = (
-        "linear"  # linear projection for timm model output ('linear', 'mlp', '')
+        "linear"
     )
 
 
-# Audio Config Class
 @dataclass
 class CLAPAudioCfp:
     model_type: str = "PANN"
     model_name: str = "Cnn14"
     sample_rate: int = 48000
-    # Param
     audio_length: int = 1024
     window_size: int = 1024
     hop_size: int = 1024
@@ -443,9 +436,6 @@ class CLAP(nn.Module):
 
         self.context_length = text_cfg.context_length
 
-        # OpenAI models are pretrained w/ QuickGELU but native nn.GELU is both faster and more
-        # memory efficient in recent PyTorch releases (>= 1.10).
-        # NOTE: timm models always use native GELU regardless of quick_gelu flag.
         act_layer = QuickGELU if quick_gelu else nn.GELU
 
         if mlp_act == "relu":
@@ -455,8 +445,6 @@ class CLAP(nn.Module):
         else:
             raise NotImplementedError
 
-        # audio branch
-        # audio branch parameters
         if audio_cfg.model_type == "PANN":
             self.audio_branch = create_pann_model(audio_cfg, enable_fusion, fusion_type)
         elif audio_cfg.model_type == "HTSAT":
@@ -467,8 +455,6 @@ class CLAP(nn.Module):
             logging.error(f"Model config for {audio_cfg.model_type} not found")
             raise RuntimeError(f"Model config for {audio_cfg.model_type} not found.")
 
-        # text branch
-        # text branch parameters
         if text_cfg.model_type == "transformer":
             self.text_branch = Transformer(
                 width=text_cfg.width,
@@ -546,9 +532,7 @@ class CLAP(nn.Module):
             logging.error(f"Model config for {text_cfg.model_type} not found")
             raise RuntimeError(f"Model config for {text_cfg.model_type} not found.")
         self.text_branch_type = text_cfg.model_type
-        # text branch parameters
 
-        # audio branch parameters
         self.audio_transform = MLPLayers(
             units=[
                 self.joint_embed_shape,
@@ -558,9 +542,6 @@ class CLAP(nn.Module):
             dropout=0.1,
         )
 
-        # below here is text branch parameters
-
-        # ============================================================================================================
         self.audio_projection = nn.Sequential(
             nn.Linear(embed_dim, self.joint_embed_shape),
             mlp_act_layer,
@@ -596,53 +577,30 @@ class CLAP(nn.Module):
         nn.init.constant_(self.logit_scale_a, np.log(1 / 0.07))
         nn.init.constant_(self.logit_scale_t, np.log(1 / 0.07))
 
-        # deprecated
-        # if hasattr(self.visual, 'init_parameters'):
-        # self.visual.init_parameters()
-
-        # if self.text_projection is not None:
-        #     nn.init.normal_(self.text_projection, std=width**-0.5)
-
     def build_attention_mask(self):
-        # lazily create causal attention mask, with full attention between the vision tokens
-        # pytorch uses additive attention mask; fill with -inf
         mask = torch.empty(self.context_length, self.context_length)
         mask.fill_(float("-inf"))
-        mask.triu_(1)  # zero out the lower diagonal
+        mask.triu_(1)
         return mask
 
     def encode_audio(self, audio, device):
         return self.audio_branch(
             audio, mixup_lambda=None, device=device
-        )  # mix lambda needs to add
-
-    # def list_of_dict_of_tensor2dict_of_tensor(self, x, device):
-    #     tmp = {}
-    #     for k in x[0].keys():
-    #         tmp[k] = []
-    #         for i in range(len(x)):
-    #             tmp[k].append(x[i][k][:77])
-    #     for k in x[0].keys():
-    #         tmp[k] = torch.tensor(tmp[k]).to(device=device, non_blocking=True)
-    #     return tmp
+        )
 
     def encode_text(self, text, device):
         if self.text_branch_type == "transformer":
             text = text.to(device=device, non_blocking=True)
-            x = self.token_embedding(text)  # [batch_size, n_ctx, d_model]
+            x = self.token_embedding(text)
 
             x = x + self.positional_embedding
-            x = x.permute(1, 0, 2)  # NLD -> LND
+            x = x.permute(1, 0, 2)
             x = self.text_branch(x, attn_mask=self.attn_mask)
-            x = x.permute(1, 0, 2)  # LND -> NLD
+            x = x.permute(1, 0, 2)
             x = self.ln_final(x)
 
-            # x.shape = [batch_size, n_ctx, transformer.width]
-            # take features from the eot embedding (eot_token is the highest number in each sequence)
             x = self.text_projection(x[torch.arange(x.shape[0]), text.argmax(dim=-1)])
         elif self.text_branch_type == "bert":
-            # text = self.list_of_dict_of_tensor2dict_of_tensor(text, device)
-            # text = BatchEncoding(text)
             x = self.text_branch(
                 input_ids=text["input_ids"].to(device=device, non_blocking=True),
                 attention_mask=text["attention_mask"].to(
@@ -693,7 +651,6 @@ class CLAP(nn.Module):
             elif text is not None:
                 device = text.device
         if audio is None and text is None:
-            # a hack to get the logit scale
             return self.logit_scale_a.exp(), self.logit_scale_t.exp()
         elif audio is None:
             return self.encode_text(text, device=device)
@@ -707,14 +664,10 @@ class CLAP(nn.Module):
         audio_features = F.normalize(audio_features, dim=-1)
 
         text_features = self.encode_text(text, device=device)
-        # print("text_features", text_features)
-        # print("text_features.shape", text_features.shape)
-        # print("text_features.type", type(text_features))
         text_features = F.normalize(text_features, dim=-1)
 
         audio_features_mlp = self.audio_transform(audio_features)
         text_features_mlp = self.text_transform(text_features)
-        # Four outputs: audio features (basic & MLP), text features (basic & MLP)
         return (
             audio_features,
             text_features,
@@ -764,12 +717,6 @@ class CLAP(nn.Module):
 
         """
         device = next(self.parameters()).device
-        # input_dict = {}
-        # keys = data[0].keys()
-        # for k in keys:
-        #     input_dict[k] = torch.cat([d[k].unsqueeze(0) for d in data], dim=0).to(
-        #         device
-        #     )
         audio_embeds = self.audio_projection(
             self.encode_audio(data, device=device)["embedding"]
         )
@@ -855,7 +802,6 @@ def convert_weights_to_fp16(model: nn.Module):
     model.apply(_convert_weights_to_fp16)
 
 
-# Ignore the state dict of the vision part
 def build_model_from_openai_state_dict(
     state_dict: dict, model_cfg, enable_fusion: bool = False, fusion_type: str = "None"
 ):
@@ -881,14 +827,13 @@ def build_model_from_openai_state_dict(
         embed_dim,
         audio_cfg=audio_cfg,
         text_cfg=text_cfg,
-        quick_gelu=True,  # OpenAI models were trained with QuickGELU
+        quick_gelu=True,
         enable_fusion=enable_fusion,
         fusion_type=fusion_type,
     )
     state_dict["logit_scale_a"] = state_dict["logit_scale"]
     state_dict["logit_scale_t"] = state_dict["logit_scale"]
     pop_keys = list(state_dict.keys())[::]
-    # pop the visual branch saved weights
     for key in pop_keys:
         if key.startswith("visual."):
             state_dict.pop(key, None)
@@ -896,8 +841,6 @@ def build_model_from_openai_state_dict(
     for key in ["logit_scale", "input_resolution", "context_length", "vocab_size"]:
         state_dict.pop(key, None)
 
-    # not use fp16
-    # convert_weights_to_fp16(model)
     model.load_state_dict(state_dict, strict=False)
     return model.eval()
 
@@ -917,5 +860,5 @@ def trace_model(model, batch_size=256, device=torch.device("cpu")):
             encode_image=(example_audio,),
         ),
     )
-    model.audio_cfg.audio_length = audio_length  # Question: what does this do?
+    model.audio_cfg.audio_length = audio_length
     return model

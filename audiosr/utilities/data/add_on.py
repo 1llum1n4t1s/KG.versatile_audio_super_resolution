@@ -81,7 +81,6 @@ def get_vits_phoneme_ids_no_padding(config, dl_output, metadata):
 def calculate_relative_bandwidth(config, dl_output, metadata):
     assert "stft" in dl_output.keys()
 
-    # The last dimension of the stft feature is the frequency dimension
     freq_dimensions = dl_output["stft"].size(-1)
 
     freq_energy_dist = torch.sum(dl_output["stft"], dim=0)
@@ -104,7 +103,6 @@ def calculate_mel_spec_relative_bandwidth_as_extra_channel(config, dl_output, me
     assert "stft" in dl_output.keys()
     linear_mel_spec = torch.exp(torch.clip(dl_output["log_mel_spec"], max=10))
 
-    # The last dimension of the stft feature is the frequency dimension
     freq_dimensions = linear_mel_spec.size(-1)
     freq_energy_dist = torch.sum(linear_mel_spec, dim=0)
     freq_energy_dist = torch.cumsum(freq_energy_dist, dim=0)
@@ -132,7 +130,7 @@ def calculate_mel_spec_relative_bandwidth_as_extra_channel(config, dl_output, me
 
 
 def waveform_rs_48k(config, dl_output, metadata):
-    waveform = dl_output["waveform"]  # [1, samples]
+    waveform = dl_output["waveform"]
     sampling_rate = dl_output["sampling_rate"]
 
     if sampling_rate != 48000:
@@ -152,9 +150,9 @@ def extract_vits_phoneme_and_flant5_text(config, dl_output, metadata):
 
     if "phonemes" in metadata.keys():
         new_item = get_vits_phoneme_ids_no_padding(config, dl_output, metadata)
-        new_item["text"] = ""  # We assume TTS data does not have text description
+        new_item["text"] = ""
     else:
-        fake_metadata = {"phonemes": ""}  # Add empty phoneme sequence
+        fake_metadata = {"phonemes": ""}
         new_item = get_vits_phoneme_ids_no_padding(config, dl_output, fake_metadata)
 
     return new_item
@@ -346,7 +344,7 @@ def extract_kaldi_fbank_feature(config, dl_output, metadata):
     norm_mean = -4.2677393
     norm_std = 4.5689974
 
-    waveform = dl_output["waveform"]  # [1, samples]
+    waveform = dl_output["waveform"]
     sampling_rate = dl_output["sampling_rate"]
     log_mel_spec_hifigan = dl_output["log_mel_spec"]
 
@@ -371,7 +369,6 @@ def extract_kaldi_fbank_feature(config, dl_output, metadata):
 
     TARGET_LEN = log_mel_spec_hifigan.size(0)
 
-    # cut and pad
     n_frames = fbank.shape[0]
     p = TARGET_LEN - n_frames
     if p > 0:
@@ -382,14 +379,14 @@ def extract_kaldi_fbank_feature(config, dl_output, metadata):
 
     fbank = (fbank - norm_mean) / (norm_std * 2)
 
-    return {"ta_kaldi_fbank": fbank}  # [1024, 128]
+    return {"ta_kaldi_fbank": fbank}
 
 
 def extract_kaldi_fbank_feature_32k(config, dl_output, metadata):
     norm_mean = -4.2677393
     norm_std = 4.5689974
 
-    waveform = dl_output["waveform"]  # [1, samples]
+    waveform = dl_output["waveform"]
     sampling_rate = dl_output["sampling_rate"]
     log_mel_spec_hifigan = dl_output["log_mel_spec"]
 
@@ -414,7 +411,6 @@ def extract_kaldi_fbank_feature_32k(config, dl_output, metadata):
 
     TARGET_LEN = log_mel_spec_hifigan.size(0)
 
-    # cut and pad
     n_frames = fbank.shape[0]
     p = TARGET_LEN - n_frames
     if p > 0:
@@ -425,10 +421,9 @@ def extract_kaldi_fbank_feature_32k(config, dl_output, metadata):
 
     fbank = (fbank - norm_mean) / (norm_std * 2)
 
-    return {"ta_kaldi_fbank": fbank}  # [1024, 128]
+    return {"ta_kaldi_fbank": fbank}
 
 
-# Use the beat and downbeat information as music conditions
 def extract_drum_beat(config, dl_output, metadata):
     def visualization(conditional_signal, mel_spectrogram, filename):
         import soundfile as sf
@@ -455,12 +450,10 @@ def extract_drum_beat(config, dl_output, metadata):
 
     sampling_rate = metadata["sample_rate"]
     duration = dl_output["duration"]
-    # The dataloader segment length before performing torch resampling
     original_segment_length_before_resample = int(sampling_rate * duration)
 
     random_start_sample = int(dl_output["random_start_sample_in_original_audio_file"])
 
-    # The sample idx for beat and downbeat, relatively to the segmented audio
     beat = [
         x - random_start_sample
         for x in metadata["beat"]
@@ -484,9 +477,6 @@ def extract_drum_beat(config, dl_output, metadata):
     )
     conditional_signal = torch.zeros(latent_shape)
 
-    # beat: -0.5
-    # downbeat: +1.0
-    # 0: none; -0.5: beat; 1.0: downbeat; 0.5: downbeat+beat
     for each in beat:
         beat_index = int(
             (each / original_segment_length_before_resample) * latent_shape[0]
@@ -502,7 +492,5 @@ def extract_drum_beat(config, dl_output, metadata):
         beat_index = min(beat_index, conditional_signal.size(0) - 1)
 
         conditional_signal[beat_index, :] += 1.0
-
-    # visualization(conditional_signal, dl_output["log_mel_spec"], filename = os.path.basename(dl_output["fname"])+".png")
 
     return {"cond_beat_downbeat": conditional_signal}

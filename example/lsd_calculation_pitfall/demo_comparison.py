@@ -10,7 +10,6 @@ import torch
 import matplotlib.pyplot as plt
 from pathlib import Path
 
-# Constants
 EPS = 1e-8
 SR = 22050
 HOP_LENGTH = 512
@@ -64,7 +63,6 @@ def lsd(est, target):
 def main():
     """Demonstrate before/after comparison."""
     
-    # File paths
     current_dir = Path(__file__).parent
     gt_path = current_dir / "gt_2.wav"
     selected_path = current_dir / "selected_2.wav"
@@ -73,31 +71,26 @@ def main():
     print("LSD BEFORE/AFTER ENERGY SCALING DEMONSTRATION")
     print("=" * 60)
     
-    # Load audio files
     print("Loading audio files...")
     gt_audio, _ = librosa.load(gt_path, sr=SR)
     selected_audio, _ = librosa.load(selected_path, sr=SR)
     
-    # Ensure same length
     min_len = min(len(gt_audio), len(selected_audio))
     gt_audio = gt_audio[:min_len]
     selected_audio = selected_audio[:min_len]
     
     print(f"Audio length: {min_len} samples ({min_len/SR:.2f}s)")
     
-    # Compute STFT
     print("Computing STFT...")
     stft1 = librosa.stft(gt_audio, n_fft=N_FFT, hop_length=HOP_LENGTH)
     stft2 = librosa.stft(selected_audio, n_fft=N_FFT, hop_length=HOP_LENGTH)
     
-    # Convert to magnitude spectrograms
     mag1 = np.abs(stft1)
     mag2 = np.abs(stft2)
     
     print(f"Spectrogram shape: {mag1.shape}")
     print(f"Lower {LOWER_PERCENTILE}% frequency bins: {int(mag1.shape[0] * LOWER_PERCENTILE / 100)}")
     
-    # Calculate energy statistics
     num_lower_bins = int(mag1.shape[0] * LOWER_PERCENTILE / 100)
     gt_lower_energy = np.mean(mag1[:num_lower_bins, :])
     selected_lower_energy = np.mean(mag2[:num_lower_bins, :])
@@ -107,24 +100,20 @@ def main():
     print(f"Selected lower frequency energy: {selected_lower_energy:.6f}")
     print(f"Energy ratio (selected/gt): {selected_lower_energy/gt_lower_energy:.4f}")
     
-    # Calculate LSD WITHOUT scaling
     print("\nCalculating LSD WITHOUT energy scaling...")
     lsd_without_scaling = lsd(mag1, mag2)
     if isinstance(lsd_without_scaling, torch.Tensor):
         lsd_without_scaling = lsd_without_scaling.detach().numpy()
     
-    # Apply scaling
     print("Applying energy scaling...")
     mag2_scaled, scaling_factor = unify_lower_frequency_energy(mag1, mag2, LOWER_PERCENTILE)
     print(f"Scaling factor: {scaling_factor:.6f}")
     
-    # Calculate LSD WITH scaling
     print("Calculating LSD WITH energy scaling...")
     lsd_with_scaling = lsd(mag1, mag2_scaled)
     if isinstance(lsd_with_scaling, torch.Tensor):
         lsd_with_scaling = lsd_with_scaling.detach().numpy()
     
-    # Results comparison
     print("\n" + "=" * 60)
     print("RESULTS COMPARISON")
     print("=" * 60)
@@ -143,7 +132,6 @@ def main():
          f'{np.median(lsd_without_scaling) - np.median(lsd_with_scaling):.4f}']
     ]
     
-    # Print formatted table
     print(f"{'Metric':<20} {'Without Scaling':<15} {'With Scaling':<15} {'Improvement':<12}")
     print("-" * 70)
     for i in range(1, len(stats_data)):
@@ -152,11 +140,9 @@ def main():
     improvement_pct = ((np.mean(lsd_without_scaling) - np.mean(lsd_with_scaling)) / np.mean(lsd_without_scaling)) * 100
     print(f"\nOverall improvement: {improvement_pct:.2f}%")
     
-    # Generate comparison plot
     try:
         fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=(15, 10))
         
-        # 1. Spectrograms comparison
         im1 = ax1.imshow(np.log10(mag1 + EPS), aspect='auto', origin='lower', cmap='viridis')
         ax1.set_title('Ground Truth Spectrogram')
         ax1.set_ylabel('Frequency Bin')
@@ -166,7 +152,6 @@ def main():
         ax2.set_title('Selected Spectrogram (Original)')
         plt.colorbar(im2, ax=ax2)
         
-        # 2. LSD comparison
         time_frames = len(lsd_without_scaling)
         time_indices = np.arange(time_frames)
         
@@ -180,7 +165,6 @@ def main():
         ax3.legend()
         ax3.grid(True, alpha=0.3)
         
-        # 3. LSD histogram
         ax4.hist(lsd_without_scaling, bins=30, alpha=0.7, label='Without Scaling', density=True)
         ax4.hist(lsd_with_scaling, bins=30, alpha=0.7, label='With Scaling', density=True)
         ax4.axvline(np.mean(lsd_without_scaling), color='blue', linestyle='--', alpha=0.7)
@@ -192,7 +176,6 @@ def main():
         
         plt.tight_layout()
         
-        # Save plot
         comparison_plot = current_dir / "before_after_comparison.png"
         plt.savefig(comparison_plot, dpi=300, bbox_inches='tight')
         plt.close()
@@ -201,7 +184,6 @@ def main():
     except ImportError:
         print("Matplotlib not available, skipping plot generation.")
     
-    # Save detailed results
     results_file = current_dir / "before_after_comparison_results.txt"
     with open(results_file, 'w') as f:
         f.write("LSD Before/After Energy Scaling Comparison\n")

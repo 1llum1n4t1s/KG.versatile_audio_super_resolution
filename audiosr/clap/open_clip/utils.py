@@ -9,7 +9,6 @@ import json
 import os
 import pathlib
 
-# TODO: (yusong) this not a good place to store those information and does not scale. Need to be fixed later.
 dataset_split = {
     "audiocaps": ["train", "valid", "test"],
     "audioset": ["balanced_train", "unbalanced_train", "eval"],
@@ -216,20 +215,6 @@ def pad_framewise_output(framewise_output, frames_num):
     """(batch_size, frames_num, classes_num)"""
 
 
-# def process_ipc(index_path, classes_num, filename):
-#     # load data
-#     logging.info("Load Data...............")
-#     ipc = [[] for _ in range(classes_num)]
-#     with h5py.File(index_path, "r") as f:
-#         for i in tqdm(range(len(f["target"]))):
-#             t_class = np.where(f["target"][i])[0]
-#             for t in t_class:
-#                 ipc[t].append(i)
-#     print(ipc)
-#     np.save(filename, ipc)
-#     logging.info("Load Data Succeed...............")
-
-
 def save_to_dict(s, o_={}):
     sp = s.split(": ")
     o_.update({sp[0]: float(sp[1])})
@@ -250,7 +235,6 @@ def get_data_from_log(txt_path):
         if "| INFO |" in lines[i]:
             if "Eval Epoch" in lines[i]:
                 if "val_loss" in lines[i]:
-                    # float(regex.sub("", lines[310].split("	")[-1]).replace(" ", ""))
                     line = lines[i].split("Eval Epoch: ")[-1]
                     num_epoch = int(line.split("	")[0].split(" ")[0])
                     d = {
@@ -283,7 +267,7 @@ def save_p(obj, filename):
         os.system("pip install deepdiff")
         from deepdiff import DeepDiff
     with open(filename, "wb") as file:
-        pickle.dump(obj, file, protocol=pickle.HIGHEST_PROTOCOL)  # highest protocol
+        pickle.dump(obj, file, protocol=pickle.HIGHEST_PROTOCOL)
     with open(filename, "rb") as file:
         z = pickle.load(file)
     assert (
@@ -317,8 +301,6 @@ def load_json(name):
 
 
 def load_class_label(path):
-    # https://stackoverflow.com/questions/48004243/how-to-share-large-read-only-dictionary-list-across-processes-in-multiprocessing
-    # https://stackoverflow.com/questions/45693949/storing-strings-in-a-multiprocessing-sharedctypes-array
     out = None
     if path is not None:
         if pathlib.Path(path).suffix in [".pkl", ".pickle"]:
@@ -332,12 +314,6 @@ def load_class_label(path):
 
             out = pd.read_csv(path)
     return out
-    # if out is None:
-    #     return None
-    # else:
-    #     key = Array(c_wchar, '\n'.join(list(out.keys())), lock=False)
-    #     val = Array('i', out.values(), lock=False)
-    #     return (key, val)
 
 
 from torch import optim

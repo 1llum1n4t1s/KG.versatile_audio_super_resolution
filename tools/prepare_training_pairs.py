@@ -69,7 +69,6 @@ def read_reference(path):
         import torchaudio
 
         waveform = torch.from_numpy(np.ascontiguousarray(audio.T))
-        # 高レート原音の折り返しを抑え、全bitrateで同じ正解PCMを共有する。
         audio = torchaudio.functional.resample(
             waveform, rate, SAMPLE_RATE,
             lowpass_filter_width=64, rolloff=0.9475937167399596,
@@ -79,7 +78,6 @@ def read_reference(path):
         raise ValueError(f"{path}: resampling produced non-finite samples")
     peak = float(np.max(np.abs(audio)))
     gain = min(1.0, 0.99 / peak) if peak else 1.0
-    # 正解と劣化音を別々に正規化しない。codec投入前の共通gainだけを記録する。
     audio = np.ascontiguousarray(audio * gain, dtype="<f4")
     digest = hashlib.sha256()
     digest.update(f"{SAMPLE_RATE}:{audio.shape[1]}:".encode("ascii"))
@@ -98,14 +96,12 @@ def verify_channel_alignment(reference, decoded):
         if np.max(np.abs(decoded)) > 1e-6:
             raise ValueError("Silent reference decoded to non-silent audio")
         return {"status": "silent", "lag_samples": None, "correlation": None}
-    # 圧縮で消える高域を比較から外し、元から残る帯域で時刻だけを照合する。
     sos = signal.butter(4, 6000, fs=SAMPLE_RATE, output="sos")
     source = signal.sosfilt(sos, source)
     restored = signal.sosfilt(sos, restored)
     window = min(len(source), SAMPLE_RATE)
     starts = list(range(0, len(source), window))
     starts = [start for start in starts if len(source) - start >= window]
-    # 冒頭・中央・末尾の各領域で最も鳴っている1秒を検査する。
     regions = np.array_split(starts, min(3, len(starts)))
     correlations = []
     for region in regions:
@@ -134,7 +130,6 @@ def verify_channel_alignment(reference, decoded):
 
 
 def verify_alignment(reference, decoded):
-    # 左右を混ぜずに全chを検査し、逆相や片側だけのずれを見逃さない。
     channels = [verify_channel_alignment(reference[:, ch], decoded[:, ch])
                 for ch in range(reference.shape[1])]
     scores = [channel["correlation"] for channel in channels
@@ -154,7 +149,6 @@ def make_pair(ffmpeg, reference_path, encoded_path, decoded_path, reference, bit
         "-ac", str(reference.shape[1]), "-write_xing", "1", "-id3v2_version", "0",
         os.fspath(encoded_path),
     ])
-    # seek可能なMP3を経由し、Xing/LAMEのdelay/padding情報をdecoderに渡す。
     run_ffmpeg(ffmpeg, [
         "-i", os.fspath(encoded_path), "-map", "0:a:0", "-map_metadata", "-1",
         "-c:a", "pcm_f32le", os.fspath(decoded_path),
@@ -205,7 +199,6 @@ def prepare(args):
     if not paths:
         raise ValueError("No supported lossless source files were found")
     ffmpeg, version = check_ffmpeg(args.ffmpeg)
-    # 全入力のheaderを先に検査し、明らかな非対応入力では出力を作らない。
     for path in paths:
         info = sf.info(path)
         if not info.frames or info.channels not in (1, 2):

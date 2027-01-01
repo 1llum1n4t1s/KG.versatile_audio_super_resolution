@@ -43,10 +43,8 @@ class TimmModel(nn.Module):
         feature_ndim = 1 if not feat_size else 2
         if pool in ("abs_attn", "rot_attn"):
             assert feature_ndim == 2
-            # if attn pooling used, remove both classifier and default pool
             self.trunk.reset_classifier(0, global_pool="")
         else:
-            # reset global pool if pool config set, otherwise leave as network default
             reset_kwargs = dict(global_pool=pool) if pool else {}
             self.trunk.reset_classifier(0, **reset_kwargs)
         prev_chs = self.trunk.num_features
@@ -63,7 +61,6 @@ class TimmModel(nn.Module):
         else:
             assert proj, "projection layer needed if non-attention pooling is used."
 
-        # NOTE attention pool ends with a projection layer, so proj should usually be set to '' if such pooling is used
         if proj == "linear":
             head_layers["drop"] = nn.Dropout(drop)
             head_layers["proj"] = nn.Linear(prev_chs, embed_dim)
@@ -78,15 +75,12 @@ class TimmModel(nn.Module):
             unlocked_groups (int): leave last n layer groups unlocked (default: 0)
         """
         if not unlocked_groups:
-            # lock full model
             for param in self.trunk.parameters():
                 param.requires_grad = False
             if freeze_bn_stats:
                 freeze_batch_norm_2d(self.trunk)
         else:
-            # NOTE: partial freeze requires latest timm (master) branch and is subject to change
             try:
-                # FIXME import here until API stable and in an official release
                 from timm.models.helpers import group_parameters, group_modules
             except ImportError:
                 raise RuntimeError(

@@ -191,7 +191,7 @@ def tokenize(
 
     for i, tokens in enumerate(all_tokens):
         if len(tokens) > context_length:
-            tokens = tokens[:context_length]  # Truncate
+            tokens = tokens[:context_length]
         result[i, : len(tokens)] = torch.tensor(tokens)
 
     return result

@@ -14,7 +14,7 @@ from .pretrained import get_pretrained_url, download_pretrained
 from .transform import image_transform
 
 _MODEL_CONFIG_PATHS = [Path(__file__).parent / f"model_configs/"]
-_MODEL_CONFIGS = {}  # directory (model_name: config) of model architecture configs
+_MODEL_CONFIGS = {}
 
 
 def _natural_key(string_):
@@ -35,7 +35,7 @@ def _rescan_model_configs():
 
     for cf in config_files:
         if os.path.basename(cf)[0] == ".":
-            continue  # Ignore hidden files
+            continue
 
         with open(cf, "r") as f:
             model_cfg = json.load(f)
@@ -48,7 +48,7 @@ def _rescan_model_configs():
     }
 
 
-_rescan_model_configs()  # initial populate of model config registry
+_rescan_model_configs()
 
 
 def load_state_dict(checkpoint_path: str, map_location="cpu", skip_params=True):
@@ -60,10 +60,6 @@ def load_state_dict(checkpoint_path: str, map_location="cpu", skip_params=True):
     if skip_params:
         if next(iter(state_dict.items()))[0].startswith("module"):
             state_dict = {k[7:]: v for k, v in state_dict.items()}
-    # for k in state_dict:
-    #     if k.startswith('transformer'):
-    #         v = state_dict.pop(k)
-    #         state_dict['text_branch.' + k[12:]] = v
     return state_dict
 
 
@@ -81,11 +77,10 @@ def create_model(
     pretrained_text: str = "",
     enable_fusion: bool = False,
     fusion_type: str = "None"
-    # pretrained_image: bool = False,
 ):
     amodel_name = amodel_name.replace(
         "/", "-"
-    )  # for callers using old naming with / in ViT names
+    )
     pretrained_orig = pretrained
     pretrained = pretrained.lower()
     if pretrained == "openai":
@@ -99,7 +94,6 @@ def create_model(
             raise RuntimeError(f"Model config for {amodel_name} not found.")
 
         logging.info(f"Loading pretrained ViT-B-16 text encoder from OpenAI.")
-        # Hard Code in model name
         model_cfg["text_cfg"]["model_type"] = tmodel_name
         model = load_openai_model(
             "ViT-B-16",
@@ -110,7 +104,6 @@ def create_model(
             enable_fusion=enable_fusion,
             fusion_type=fusion_type,
         )
-        # See https://discuss.pytorch.org/t/valueerror-attemting-to-unscale-fp16-gradients/81372
         if precision == "amp" or precision == "fp32":
             model = model.float()
     else:
@@ -124,15 +117,8 @@ def create_model(
             raise RuntimeError(f"Model config for {amodel_name} not found.")
 
         if force_quick_gelu:
-            # override for use of QuickGELU on non-OpenAI transformer models
             model_cfg["quick_gelu"] = True
 
-        # if pretrained_image:
-        #     if 'timm_amodel_name' in model_cfg.get('vision_cfg', {}):
-        #         # pretrained weight loading for timm models set via vision_cfg
-        #         model_cfg['vision_cfg']['timm_model_pretrained'] = True
-        #     else:
-        #         assert False, 'pretrained image towers currently only supported for timm models'
         model_cfg["text_cfg"]["model_type"] = tmodel_name
         model_cfg["enable_fusion"] = enable_fusion
         model_cfg["fusion_type"] = fusion_type
@@ -152,8 +138,6 @@ def create_model(
                 ckpt = load_state_dict(checkpoint_path, skip_params=True)
                 model.load_state_dict(ckpt)
                 param_names = [n for n, p in model.named_parameters()]
-                # for n in param_names:
-                #     print(n, "\t", "Loaded" if n in ckpt else "Unloaded")
             else:
                 logging.warning(
                     f"Pretrained weights ({pretrained}) not found for model {amodel_name}."
@@ -164,7 +148,7 @@ def create_model(
 
         if pretrained_audio:
             if amodel_name.startswith("PANN"):
-                if "Cnn14_mAP" in pretrained_audio:  # official checkpoint
+                if "Cnn14_mAP" in pretrained_audio:
                     audio_ckpt = load_checkpoint(pretrained_audio, map_location="cpu")
                     audio_ckpt = audio_ckpt["model"]
                     keys = list(audio_ckpt.keys())
@@ -177,7 +161,7 @@ def create_model(
                             audio_ckpt["audio_branch." + key] = v
                 elif os.path.basename(pretrained_audio).startswith(
                     "PANN"
-                ):  # checkpoint trained via HTSAT codebase
+                ):
                     audio_ckpt = load_checkpoint(pretrained_audio, map_location="cpu")
                     audio_ckpt = audio_ckpt["state_dict"]
                     keys = list(audio_ckpt.keys())
@@ -187,12 +171,12 @@ def create_model(
                             audio_ckpt["audio_branch." + key[10:]] = v
                 elif os.path.basename(pretrained_audio).startswith(
                     "finetuned"
-                ):  # checkpoint trained via linear probe codebase
+                ):
                     audio_ckpt = load_checkpoint(pretrained_audio, map_location="cpu")
                 else:
                     raise ValueError("Unknown audio checkpoint")
             elif amodel_name.startswith("HTSAT"):
-                if "HTSAT_AudioSet_Saved" in pretrained_audio:  # official checkpoint
+                if "HTSAT_AudioSet_Saved" in pretrained_audio:
                     audio_ckpt = load_checkpoint(pretrained_audio, map_location="cpu")
                     audio_ckpt = audio_ckpt["state_dict"]
                     keys = list(audio_ckpt.keys())
@@ -205,7 +189,7 @@ def create_model(
                             audio_ckpt["audio_branch." + key[10:]] = v
                 elif os.path.basename(pretrained_audio).startswith(
                     "HTSAT"
-                ):  # checkpoint trained via HTSAT codebase
+                ):
                     audio_ckpt = load_checkpoint(pretrained_audio, map_location="cpu")
                     audio_ckpt = audio_ckpt["state_dict"]
                     keys = list(audio_ckpt.keys())
@@ -215,7 +199,7 @@ def create_model(
                             audio_ckpt["audio_branch." + key[10:]] = v
                 elif os.path.basename(pretrained_audio).startswith(
                     "finetuned"
-                ):  # checkpoint trained via linear probe codebase
+                ):
                     audio_ckpt = load_checkpoint(pretrained_audio, map_location="cpu")
                 else:
                     raise ValueError("Unknown audio checkpoint")
@@ -248,7 +232,6 @@ def create_model_and_transforms(
     device: torch.device = torch.device("cpu"),
     jit: bool = False,
     force_quick_gelu: bool = False,
-    # pretrained_image: bool = False,
 ):
     model = create_model(
         model_name,
@@ -257,7 +240,6 @@ def create_model_and_transforms(
         device,
         jit,
         force_quick_gelu=force_quick_gelu,
-        # pretrained_image=pretrained_image
     )
     preprocess_train = image_transform(model.visual.image_size, is_train=True)
     preprocess_val = image_transform(model.visual.image_size, is_train=False)

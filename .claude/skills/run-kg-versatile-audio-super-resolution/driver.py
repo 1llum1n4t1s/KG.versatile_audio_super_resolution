@@ -22,7 +22,6 @@ def main() -> None:
     out = parser.parse_args().out.resolve()
     out.mkdir(parents=True, exist_ok=True)
 
-    # import より前に設定する。モデルの取得と利用状況の送信を止める
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["GRADIO_ANALYTICS_ENABLED"] = "False"
     os.environ["GRADIO_TEMP_DIR"] = str(out / "gradio")
@@ -33,7 +32,6 @@ def main() -> None:
 
     import app
 
-    # 入力は 16 kHz にして、出力が 48 kHz へ変わることを確かめる
     data, rate = sf.read(REPO / "example" / "speech.wav", dtype="float32")
     source = out / "input_16k.wav"
     sf.write(source, data[: rate * 8 : rate // 16000], 16000)
@@ -57,7 +55,6 @@ def main() -> None:
     profile = out / "chrome-profile"
     shutil.rmtree(profile, ignore_errors=True)
     profile.mkdir()
-    # 省くと Chrome が Windows の空パスワードを確認しに行き、アカウントがロックされ得る
     (profile / "Local State").write_text(
         '{"password_manager":{"os_password_blank":false,'
         '"os_password_last_changed":"9223372036854775000"}}',
@@ -74,7 +71,6 @@ def main() -> None:
             page.locator("input[type=file]").set_input_files(str(source))
             page.get_by_role("button", name="Play").first.wait_for()
             page.get_by_role("button", name="Submit").click()
-            # 出力欄に波形の再生ボタンが出ると 2 つになる
             page.get_by_role("button", name="Play").nth(1).wait_for(timeout=60_000)
             page.wait_for_timeout(1000)
             shot = out / "ui.png"

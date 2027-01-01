@@ -51,12 +51,10 @@ def window_sumsquare(
     n = n_fft + hop_length * (n_frames - 1)
     x = np.zeros(n, dtype=dtype)
 
-    # Compute the squared window at the desired length
     win_sq = get_window(window, win_length, fftbins=True)
     win_sq = librosa_util.normalize(win_sq, norm=norm) ** 2
     win_sq = librosa_util.pad_center(data=win_sq, size=n_fft)
 
-    # Fill the envelope
     for i in range(n_frames):
         sample = i * hop_length
         x[sample : min(n, sample + n_fft)] += win_sq[: max(0, min(n_fft, n - sample))]

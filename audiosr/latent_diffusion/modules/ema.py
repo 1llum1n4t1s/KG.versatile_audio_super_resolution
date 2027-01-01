@@ -19,7 +19,6 @@ class LitEma(nn.Module):
 
         for name, p in model.named_parameters():
             if p.requires_grad:
-                # remove as '.'-character is not allowed in buffers
                 s_name = name.replace(".", "")
                 self.m_name2s_name.update({name: s_name})
                 self.register_buffer(s_name, p.clone().detach().data)

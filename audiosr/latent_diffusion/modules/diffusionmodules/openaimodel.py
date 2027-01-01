@@ -18,7 +18,6 @@ from audiosr.latent_diffusion.modules.diffusionmodules.util import (
 from audiosr.latent_diffusion.modules.attention import SpatialTransformer
 
 
-# dummy replace
 def convert_module_to_f16(x):
     pass
 
@@ -27,7 +26,6 @@ def convert_module_to_f32(x):
     pass
 
 
-## go
 class AttentionPool2d(nn.Module):
     """
     Adapted from CLIP: https://github.com/openai/CLIP/blob/main/clip/model.py
@@ -51,9 +49,9 @@ class AttentionPool2d(nn.Module):
 
     def forward(self, x):
         b, c, *_spatial = x.shape
-        x = x.reshape(b, c, -1).contiguous()  # NC(HW)
-        x = th.cat([x.mean(dim=-1, keepdim=True), x], dim=-1)  # NC(HW+1)
-        x = x + self.positional_embedding[None, :, :].to(x.dtype)  # NC(HW+1)
+        x = x.reshape(b, c, -1).contiguous()
+        x = th.cat([x.mean(dim=-1, keepdim=True), x], dim=-1)
+        x = x + self.positional_embedding[None, :, :].to(x.dtype)
         x = self.qkv_proj(x)
         x = self.attention(x)
         x = self.c_proj(x)
@@ -79,7 +77,6 @@ class TimestepEmbedSequential(nn.Sequential, TimestepBlock):
     """
 
     def forward(self, x, emb, context_list=None, mask_list=None):
-        # The first spatial transformer block does not have context
         spatial_transformer_id = 0
         context_list = [None] + context_list
         mask_list = [None] + mask_list
@@ -328,10 +325,8 @@ class AttentionBlock(nn.Module):
         self.norm = normalization(channels)
         self.qkv = conv_nd(1, channels, channels * 3, 1)
         if use_new_attention_order:
-            # split qkv before split heads
             self.attention = QKVAttention(self.num_heads)
         else:
-            # split heads before split qkv
             self.attention = QKVAttentionLegacy(self.num_heads)
 
         self.proj_out = zero_module(conv_nd(1, channels, channels, 1))
@@ -339,8 +334,7 @@ class AttentionBlock(nn.Module):
     def forward(self, x):
         return checkpoint(
             self._forward, (x,), self.parameters(), True
-        )  # TODO: check checkpoint usage, is True # TODO: fix the .half call!!!
-        # return pt_checkpoint(self._forward, x)  # pytorch
+        )
 
     def _forward(self, x):
         b, c, *spatial = x.shape
@@ -364,9 +358,6 @@ def count_flops_attn(model, _x, y):
     """
     b, c, *spatial = y[0].shape
     num_spatial = int(np.prod(spatial))
-    # We perform two matmuls with the same number of ops.
-    # The first computes the weight matrix, the second computes
-    # the combination of the value vectors.
     matmul_ops = 2 * b * (num_spatial**2) * c
     model.total_ops += th.DoubleTensor([matmul_ops])
 
@@ -395,7 +386,7 @@ class QKVAttentionLegacy(nn.Module):
         scale = 1 / math.sqrt(math.sqrt(ch))
         weight = th.einsum(
             "bct,bcs->bts", q * scale, k * scale
-        )  # More stable with f16 than dividing afterwards
+        )
         weight = th.softmax(weight.float(), dim=-1).type(weight.dtype)
         a = th.einsum("bts,bcs->bct", weight, v)
         return a.reshape(bs, -1, length).contiguous()
@@ -429,7 +420,7 @@ class QKVAttention(nn.Module):
             "bct,bcs->bts",
             (q * scale).view(bs * self.n_heads, ch, length),
             (k * scale).view(bs * self.n_heads, ch, length),
-        )  # More stable with f16 than dividing afterwards
+        )
         weight = th.softmax(weight.float(), dim=-1).type(weight.dtype)
         a = th.einsum(
             "bts,bcs->bct",
@@ -496,10 +487,10 @@ class UNetModel(nn.Module):
         use_scale_shift_norm=False,
         resblock_updown=False,
         use_new_attention_order=False,
-        use_spatial_transformer=True,  # custom transformer support
-        transformer_depth=1,  # custom transformer support
-        context_dim=None,  # custom transformer support
-        n_embed=None,  # custom support for prediction of discrete ids into codebook of first stage vq model
+        use_spatial_transformer=True,
+        transformer_depth=1,
+        context_dim=None,
+        n_embed=None,
         legacy=True,
     ):
         super().__init__()
@@ -550,10 +541,6 @@ class UNetModel(nn.Module):
             linear(time_embed_dim, time_embed_dim),
         )
 
-        # assert not (
-        #     self.num_classes is not None and self.extra_film_condition_dim is not None
-        # ), "As for the condition of theh UNet model, you can only set using class label or an extra embedding vector (such as from CLAP). You cannot set both num_classes and extra_film_condition_dim."
-
         if self.num_classes is not None:
             self.label_emb = nn.Embedding(num_classes, time_embed_dim)
 
@@ -574,7 +561,7 @@ class UNetModel(nn.Module):
         if context_dim is not None and not isinstance(context_dim, list):
             context_dim = [context_dim]
         elif context_dim is None:
-            context_dim = [None]  # At least use one spatial transformer
+            context_dim = [None]
 
         self.input_blocks = nn.ModuleList(
             [
@@ -679,7 +666,6 @@ class UNetModel(nn.Module):
             num_heads = ch // num_head_channels
             dim_head = num_head_channels
         if legacy:
-            # num_heads = 1
             dim_head = ch // num_heads if use_spatial_transformer else num_head_channels
         middle_layers = [
             ResBlock(
@@ -758,7 +744,6 @@ class UNetModel(nn.Module):
                         num_heads = ch // num_head_channels
                         dim_head = num_head_channels
                     if legacy:
-                        # num_heads = 1
                         dim_head = (
                             ch // num_heads
                             if use_spatial_transformer
@@ -823,7 +808,6 @@ class UNetModel(nn.Module):
             self.id_predictor = nn.Sequential(
                 normalization(ch),
                 conv_nd(dims, model_channels, n_embed, 1),
-                # nn.LogSoftmax(dim=1)  # change to cross_entropy and produce non-normalized logits
             )
 
         self.shape_reported = False
@@ -862,7 +846,6 @@ class UNetModel(nn.Module):
         :return: an [N x C x ...] Tensor of outputs.
         """
         if not self.shape_reported:
-            # print("The shape of UNet input is", x.size())
             self.shape_reported = True
 
         assert (y is not None) == (
@@ -876,10 +859,6 @@ class UNetModel(nn.Module):
             frequencies=self._timestep_embedding_frequencies,
         )
         emb = self.time_embed(t_emb)
-
-        # if self.num_classes is not None:
-        #     assert y.shape == (x.shape[0],)
-        #     emb = emb + self.label_emb(y)
 
         if self.use_extra_film_by_concat:
             emb = th.cat([emb, self.film_emb(y)], dim=-1)

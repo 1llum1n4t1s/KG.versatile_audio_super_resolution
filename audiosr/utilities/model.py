@@ -149,10 +149,4 @@ def vocoder_infer(mels, vocoder, lengths=None):
     if lengths is not None:
         wavs = wavs[:, :lengths]
 
-    # wavs = [wav for wav in wavs]
-
-    # for i in range(len(mels)):
-    #     if lengths is not None:
-    #         wavs[i] = wavs[i][: lengths[i]]
-
     return wavs

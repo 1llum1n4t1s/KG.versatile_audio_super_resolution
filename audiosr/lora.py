@@ -105,7 +105,6 @@ def _targets(unet):
 
 
 def _signature(unet):
-    # shapeだけでは検出できないattention設定と、層構造も指紋に含める。
     structure = []
     for name, module in unet.named_modules():
         properties = {}
@@ -149,7 +148,6 @@ def _configuration(model, targets, rank, alpha, dropout):
 
 
 def _install(model, targets, config, weights=None):
-    # 全wrapperの構築と重み検証を済ませてから、モデルの構造を変更する。
     replacements = {}
     for name, base in targets.items():
         layer = LoRALinear(base, config["rank"], config["alpha"], config["dropout"])

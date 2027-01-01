@@ -66,7 +66,6 @@ class AutoencoderKL(nn.Module):
         if ckpt_path is not None:
             self.init_from_ckpt(ckpt_path, ignore_keys=ignore_keys)
         self.learning_rate = float(base_learning_rate)
-        # print("Initial learning rate %s" % self.learning_rate)
 
         self.time_shuffle = time_shuffle
         self.reload_from_ckpt = reload_from_ckpt
@@ -103,8 +102,6 @@ class AutoencoderKL(nn.Module):
         print(f"Restored from {path}")
 
     def encode(self, x):
-        # x = self.time_shuffle_operation(x)
-        # x = self.freq_split_subband(x)
         h = self.encoder(x)
         moments = self.quant_conv(h)
         posterior = DiagonalGaussianDistribution(moments)
@@ -113,9 +110,6 @@ class AutoencoderKL(nn.Module):
     def decode(self, z):
         z = self.post_quant_conv(z)
         dec = self.decoder(z)
-        # bs, ch, shuffled_timesteps, fbins = dec.size()
-        # dec = self.time_unshuffle_operation(dec, bs, int(ch*shuffled_timesteps), fbins)
-        # dec = self.freq_merge_subband(dec)
         return dec
 
     def decode_to_waveform(self, dec):
@@ -132,19 +126,7 @@ class AutoencoderKL(nn.Module):
     def visualize_latent(self, input):
         import matplotlib.pyplot as plt
 
-        # for i in range(10):
-        #     zero_input = torch.zeros_like(input) - 11.59
-        #     zero_input[:,:,i * 16: i * 16 + 16,:16] += 13.59
-
-        #     posterior = self.encode(zero_input)
-        #     latent = posterior.sample()
-        #     avg_latent = torch.mean(latent, dim=1)[0]
-        #     plt.imshow(avg_latent.cpu().detach().numpy().T)
-        #     plt.savefig("%s.png" % i)
-        #     plt.close()
-
         np.save("input.npy", input.cpu().detach().numpy())
-        # zero_input = torch.zeros_like(input) - 11.59
         time_input = input.clone()
         time_input[:, :, :, :32] *= 0
         time_input[:, :, :, :32] -= 11.59
@@ -184,10 +166,6 @@ class AutoencoderKL(nn.Module):
             batch["stft"],
             batch["log_mel_spec"],
         )
-        # if(self.time_shuffle != 1):
-        #     if(fbank.size(1) % self.time_shuffle != 0):
-        #         pad_len = self.time_shuffle - (fbank.size(1) % self.time_shuffle)
-        #         fbank = torch.nn.functional.pad(fbank, (0,0,0,pad_len))
 
         ret = {}
 
@@ -310,7 +288,7 @@ class AutoencoderKL(nn.Module):
 
 class IdentityFirstStage(torch.nn.Module):
     def __init__(self, *args, vq_interface=False, **kwargs):
-        self.vq_interface = vq_interface  # TODO: Should be true by default but check to not break older stuff
+        self.vq_interface = vq_interface
         super().__init__()
 
     def encode(self, x, *args, **kwargs):

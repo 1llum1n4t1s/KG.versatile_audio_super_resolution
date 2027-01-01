@@ -28,7 +28,6 @@ def param_groups_lrd(
         if not p.requires_grad:
             continue
 
-        # no decay: all 1D parameters and model specific ones
         if p.ndim == 1 or n in no_weight_decay_list:
             g_decay = "no_decay"
             this_decay = 0.0
@@ -55,8 +54,6 @@ def param_groups_lrd(
 
         param_group_names[group_name]["params"].append(n)
         param_groups[group_name]["params"].append(p)
-
-    # print("parameter groups: \n%s" % json.dumps(param_group_names, indent=2))
 
     return list(param_groups.values())
 

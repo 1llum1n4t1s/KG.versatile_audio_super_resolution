@@ -151,7 +151,6 @@ class AttBlock(nn.Module):
         init_bn(self.bn_att)
 
     def forward(self, x):
-        # x: (n_samples, n_in, n_time)
         norm_att = torch.softmax(torch.clamp(self.att(x), -10, 10), dim=-1)
         cla = self.nonlinear_transform(self.cla(x))
         x = torch.sum(norm_att * cla, dim=2)
@@ -189,7 +188,6 @@ class Cnn14(nn.Module):
         self.enable_fusion = enable_fusion
         self.fusion_type = fusion_type
 
-        # Spectrogram extractor
         self.spectrogram_extractor = Spectrogram(
             n_fft=window_size,
             hop_length=hop_size,
@@ -200,7 +198,6 @@ class Cnn14(nn.Module):
             freeze_parameters=True,
         )
 
-        # Logmel feature extractor
         self.logmel_extractor = LogmelFilterBank(
             sr=sample_rate,
             n_fft=window_size,
@@ -213,7 +210,6 @@ class Cnn14(nn.Module):
             freeze_parameters=True,
         )
 
-        # Spec augmenter
         self.spec_augmenter = SpecAugmentation(
             time_drop_width=64,
             time_stripes_num=2,
@@ -241,7 +237,7 @@ class Cnn14(nn.Module):
         ):
             self.mel_conv1d = nn.Sequential(
                 nn.Conv1d(64, 64, kernel_size=5, stride=3, padding=2),
-                nn.BatchNorm1d(64),  # No Relu
+                nn.BatchNorm1d(64),
             )
             if self.fusion_type == "daf_1d":
                 self.fusion_model = DAF()
@@ -277,14 +273,13 @@ class Cnn14(nn.Module):
         Input: (batch_size, data_length)"""
 
         if self.enable_fusion and input["longer"].sum() == 0:
-            # if no audio is longer than 10s, then randomly select one audio to be longer
             input["longer"][torch.randint(0, input["longer"].shape[0], (1,))] = True
 
         if not self.enable_fusion:
             x = self.spectrogram_extractor(
                 input["waveform"].to(device=device, non_blocking=True)
-            )  # (batch_size, 1, time_steps, freq_bins)
-            x = self.logmel_extractor(x)  # (batch_size, 1, time_steps, mel_bins)
+            )
+            x = self.logmel_extractor(x)
 
             x = x.transpose(1, 3)
             x = self.bn0(x)
@@ -298,7 +293,6 @@ class Cnn14(nn.Module):
             x = x.transpose(1, 3)
             if self.fusion_type in ["daf_1d", "aff_1d", "iaff_1d"]:
                 new_x = x[:, 0:1, :, :].clone().contiguous()
-                # local processing
                 if len(longer_list_idx) > 0:
                     fusion_x_local = x[longer_list_idx, 1:, :, :].clone().contiguous()
                     FB, FC, FT, FF = fusion_x_local.size()
@@ -328,7 +322,6 @@ class Cnn14(nn.Module):
                         )
                     else:
                         fusion_x_local = fusion_x_local[:, :, :FT]
-                    # 1D fusion
                     new_x = new_x.squeeze(1).permute((0, 2, 1)).contiguous()
                     new_x[longer_list_idx] = self.fusion_model(
                         new_x[longer_list_idx], fusion_x_local
@@ -337,11 +330,10 @@ class Cnn14(nn.Module):
                 else:
                     x = new_x
             elif self.fusion_type in ["daf_2d", "aff_2d", "iaff_2d", "channel_map"]:
-                x = x  # no change
+                x = x
 
         if self.training:
             x = self.spec_augmenter(x)
-        # Mixup on spectrogram
         if self.training and mixup_lambda is not None:
             x = do_mixup(x, mixup_lambda)
         if (self.enable_fusion) and (
@@ -349,13 +341,11 @@ class Cnn14(nn.Module):
         ):
             global_x = x[:, 0:1, :, :]
 
-            # global processing
             B, C, H, W = global_x.shape
             global_x = self.conv_block1(global_x, pool_size=(2, 2), pool_type="avg")
             if len(longer_list_idx) > 0:
                 local_x = x[longer_list_idx, 1:, :, :].contiguous()
                 TH = global_x.size(-2)
-                # local processing
                 B, C, H, W = local_x.shape
                 local_x = local_x.view(B * C, 1, H, W)
                 local_x = self.mel_conv2d(local_x)
@@ -446,7 +436,6 @@ class Cnn6(nn.Module):
         self.enable_fusion = enable_fusion
         self.fusion_type = fusion_type
 
-        # Spectrogram extractor
         self.spectrogram_extractor = Spectrogram(
             n_fft=window_size,
             hop_length=hop_size,
@@ -457,7 +446,6 @@ class Cnn6(nn.Module):
             freeze_parameters=True,
         )
 
-        # Logmel feature extractor
         self.logmel_extractor = LogmelFilterBank(
             sr=sample_rate,
             n_fft=window_size,
@@ -470,7 +458,6 @@ class Cnn6(nn.Module):
             freeze_parameters=True,
         )
 
-        # Spec augmenter
         self.spec_augmenter = SpecAugmentation(
             time_drop_width=64,
             time_stripes_num=2,
@@ -499,8 +486,8 @@ class Cnn6(nn.Module):
         """
         Input: (batch_size, data_length)"""
 
-        x = self.spectrogram_extractor(input)  # (batch_size, 1, time_steps, freq_bins)
-        x = self.logmel_extractor(x)  # (batch_size, 1, time_steps, mel_bins)
+        x = self.spectrogram_extractor(input)
+        x = self.logmel_extractor(x)
 
         x = x.transpose(1, 3)
         x = self.bn0(x)
@@ -509,7 +496,6 @@ class Cnn6(nn.Module):
         if self.training:
             x = self.spec_augmenter(x)
 
-        # Mixup on spectrogram
         if self.training and mixup_lambda is not None:
             x = do_mixup(x, mixup_lambda)
 
@@ -572,7 +558,6 @@ class Cnn10(nn.Module):
         self.enable_fusion = enable_fusion
         self.fusion_type = fusion_type
 
-        # Spectrogram extractor
         self.spectrogram_extractor = Spectrogram(
             n_fft=window_size,
             hop_length=hop_size,
@@ -583,7 +568,6 @@ class Cnn10(nn.Module):
             freeze_parameters=True,
         )
 
-        # Logmel feature extractor
         self.logmel_extractor = LogmelFilterBank(
             sr=sample_rate,
             n_fft=window_size,
@@ -596,7 +580,6 @@ class Cnn10(nn.Module):
             freeze_parameters=True,
         )
 
-        # Spec augmenter
         self.spec_augmenter = SpecAugmentation(
             time_drop_width=64,
             time_stripes_num=2,
@@ -626,8 +609,8 @@ class Cnn10(nn.Module):
         """
         Input: (batch_size, data_length)"""
 
-        x = self.spectrogram_extractor(input)  # (batch_size, 1, time_steps, freq_bins)
-        x = self.logmel_extractor(x)  # (batch_size, 1, time_steps, mel_bins)
+        x = self.spectrogram_extractor(input)
+        x = self.logmel_extractor(x)
 
         x = x.transpose(1, 3)
         x = self.bn0(x)
@@ -636,7 +619,6 @@ class Cnn10(nn.Module):
         if self.training:
             x = self.spec_augmenter(x)
 
-        # Mixup on spectrogram
         if self.training and mixup_lambda is not None:
             x = do_mixup(x, mixup_lambda)
 

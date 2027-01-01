@@ -31,7 +31,6 @@ def normalize_wav(waveform):
 
 
 def read_wav_file(filename, segment_length):
-    # waveform, sr = librosa.load(filename, sr=None, mono=True) # 4 times slower
     waveform, sr = load_audio(filename)
     waveform = torchaudio.functional.resample(waveform, orig_freq=sr, new_freq=16000)
     waveform = waveform.numpy()[0, ...]

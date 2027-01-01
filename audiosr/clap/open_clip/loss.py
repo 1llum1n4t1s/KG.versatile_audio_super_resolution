@@ -39,7 +39,6 @@ def gather_features(
                     all_audio_features_mlp = hvd.allgather(audio_features_mlp)
                     all_text_features_mlp = hvd.allgather(text_features_mlp)
             if not local_loss:
-                # ensure grads for local rank when all_* features don't have a gradient
                 gathered_audio_features = list(
                     all_audio_features.chunk(world_size, dim=0)
                 )
@@ -64,7 +63,6 @@ def gather_features(
                     )
                     all_text_features_mlp = torch.cat(gathered_text_features_mlp, dim=0)
     else:
-        # We gather tensors from all gpus
         if gather_with_grad:
             all_audio_features = torch.cat(
                 torch.distributed.nn.all_gather(audio_features), dim=0
@@ -98,7 +96,6 @@ def gather_features(
                 dist.all_gather(gathered_audio_features_mlp, audio_features_mlp)
                 dist.all_gather(gathered_text_features_mlp, text_features_mlp)
             if not local_loss:
-                # ensure grads for local rank when all_* features don't have a gradient
                 gathered_audio_features[rank] = audio_features
                 gathered_text_features[rank] = text_features
                 if mlp_loss:
@@ -143,7 +140,6 @@ class ClipLoss(nn.Module):
         self.mlp_loss = mlp_loss
         self.weighted_loss = bool(weight_loss_kappa != 0)
         self.weight_loss_kappa = weight_loss_kappa
-        # cache state
         self.prev_num_logits = 0
         self.labels = {}
 
@@ -208,7 +204,6 @@ class ClipLoss(nn.Module):
                 )
                 t_logits_per_text = logit_scale_t * text_features @ audio_features_mlp.T
 
-            # calculated ground-truth and cache if enabled
             num_logits = a_logits_per_audio.shape[0]
             if self.prev_num_logits != num_logits or device not in self.labels:
                 labels = torch.arange(num_logits, device=device, dtype=torch.long)
@@ -277,7 +272,6 @@ class ClipLoss(nn.Module):
                 logits_per_audio = logit_scale_a * audio_features @ text_features.T
                 logits_per_text = logit_scale_a * text_features @ audio_features.T
 
-            # calculated ground-truth and cache if enabled
             num_logits = logits_per_audio.shape[0]
             if self.prev_num_logits != num_logits or device not in self.labels:
                 labels = torch.arange(num_logits, device=device, dtype=torch.long)

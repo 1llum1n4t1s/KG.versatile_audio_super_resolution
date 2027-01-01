@@ -62,21 +62,14 @@ class PhonemeEncoder(nn.Module):
 
         self.learnable_positional_embedding = torch.nn.Parameter(
             torch.zeros((1, 192, self.PAD_LENGTH))
-        )  # [batchsize, seqlen, padlen]
+        )
         self.learnable_positional_embedding.requires_grad = True
 
-    # Required
     def get_unconditional_condition(self, batchsize):
         unconditional_tokens = self.pad_token_sequence.expand(
             batchsize, self.PAD_LENGTH
         )
-        return self(unconditional_tokens)  # Need to return float type
-
-    # def get_unconditional_condition(self, batchsize):
-
-    #     hidden_state = torch.zeros((batchsize, self.PAD_LENGTH, 192)).to(self.device)
-    #     attention_mask = torch.ones((batchsize, self.PAD_LENGTH)).to(self.device)
-    #     return [hidden_state, attention_mask] # Need to return float type
+        return self(unconditional_tokens)
 
     def _get_src_mask(self, phoneme):
         src_mask = phoneme != self.pad_token_id
@@ -86,16 +79,6 @@ class PhonemeEncoder(nn.Module):
         src_mask = self._get_src_mask(phoneme)
         length = torch.sum(src_mask, dim=-1)
         return length
-
-    # def make_empty_condition_unconditional(self, src_length, text_emb, attention_mask):
-    #     # src_length: [bs]
-    #     # text_emb: [bs, 192, pad_length]
-    #     # attention_mask: [bs, pad_length]
-    #     mask = src_length[..., None, None] > 1
-    #     text_emb = text_emb * mask
-
-    #     attention_mask[src_length < 1] = attention_mask[src_length < 1] * 0.0 + 1.0
-    #     return text_emb, attention_mask
 
     def forward(self, phoneme_idx):
         if self.device is None:
@@ -108,12 +91,10 @@ class PhonemeEncoder(nn.Module):
         text_emb, m, logs, text_emb_mask = self.text_encoder(phoneme_idx, src_length)
         text_emb = text_emb + self.learnable_positional_embedding
 
-        # text_emb, text_emb_mask = self.make_empty_condition_unconditional(src_length, text_emb, text_emb_mask)
-
         return [
             text_emb.permute(0, 2, 1),
             text_emb_mask.squeeze(1),
-        ]  # [2, 250, 192], [2, 250]
+        ]
 
 
 class VAEFeatureExtract(nn.Module):
@@ -127,7 +108,6 @@ class VAEFeatureExtract(nn.Module):
 
     def __init__(self, first_stage_config=None, shared_vae=None):
         super().__init__()
-        # self.tokenizer = AutoTokenizer.from_pretrained("gpt2")
         if (first_stage_config is None) == (shared_vae is None):
             raise ValueError(
                 "VAEFeatureExtract needs exactly one of first_stage_config or "
@@ -137,7 +117,6 @@ class VAEFeatureExtract(nn.Module):
         if shared_vae is None:
             self.instantiate_first_stage(first_stage_config)
         else:
-            # An alias rather than a copy, so both names reach one module.
             self.vae = shared_vae
         self.device = None
         self.unconditional_cond = None
@@ -190,13 +169,11 @@ class FlanT5HiddenState(nn.Module):
         self.empty_hidden_state_cfg = None
         self.device = None
 
-    # Required
     def get_unconditional_condition(self, batchsize):
         param = next(self.model.parameters())
         if self.freeze_text_encoder:
             assert param.requires_grad == False
 
-        # device = param.device
         if self.empty_hidden_state_cfg is None:
             self.empty_hidden_state_cfg, _ = self([""])
 
@@ -206,7 +183,7 @@ class FlanT5HiddenState(nn.Module):
             .to(hidden_state.device)
             .float()
         )
-        return [hidden_state, attention_mask]  # Need to return float type
+        return [hidden_state, attention_mask]
 
     def forward(self, batch):
         param = next(self.model.parameters())
@@ -216,9 +193,6 @@ class FlanT5HiddenState(nn.Module):
         if self.device is None:
             self.device = param.device
 
-        # print("Manually change text")
-        # for i in range(len(batch)):
-        #     batch[i] = "dog barking"
         try:
             return self.encode_text(batch)
         except Exception as e:
@@ -229,7 +203,7 @@ class FlanT5HiddenState(nn.Module):
         device = self.model.device
         batch = self.tokenizer(
             prompt,
-            max_length=128,  # self.tokenizer.model_max_length
+            max_length=128,
             padding=True,
             truncation=True,
             return_tensors="pt",
@@ -237,7 +211,6 @@ class FlanT5HiddenState(nn.Module):
         input_ids, attention_mask = batch.input_ids.to(device), batch.attention_mask.to(
             device
         )
-        # Get text encoding
         if self.freeze_text_encoder:
             with torch.no_grad():
                 encoder_hidden_states = self.model(
@@ -290,17 +263,13 @@ class AudioMAEConditionCTPoolRandTFSeparated(nn.Module):
         for p in self.audiomae.parameters():
             p.requires_grad = False
 
-    # Required
     def get_unconditional_condition(self, batchsize):
         param = next(self.audiomae.parameters())
         assert param.requires_grad == False
         device = param.device
-        # time_pool, freq_pool = max(self.time_pooling_factors), max(self.freq_pooling_factors)
         time_pool, freq_pool = min(self.eval_time_pooling, 64), min(
             self.eval_freq_pooling, 8
         )
-        # time_pool = self.time_pooling_factors[np.random.choice(list(range(len(self.time_pooling_factors))))]
-        # freq_pool = self.freq_pooling_factors[np.random.choice(list(range(len(self.freq_pooling_factors))))]
         token_num = int(512 / (time_pool * freq_pool))
         return [
             torch.zeros((batchsize, token_num, 768)).to(device).float(),
@@ -327,7 +296,6 @@ class AudioMAEConditionCTPoolRandTFSeparated(nn.Module):
                         np.random.choice(list(range(len(self.freq_pooling_factors))))
                     ],
                 )
-                # freq_pool = min(8, time_pool) # TODO here I make some modification.
         else:
             time_pool, freq_pool = min(self.eval_time_pooling, 64), min(
                 self.eval_freq_pooling, 8
@@ -342,16 +310,15 @@ class AudioMAEConditionCTPoolRandTFSeparated(nn.Module):
 
         pooled = (
             self.avgpooling(representation) + self.maxpooling(representation)
-        ) / 2  # [bs, embedding_dim, time_token_num, freq_token_num]
+        ) / 2
         pooled = pooled.flatten(2).transpose(1, 2)
-        return pooled  # [bs, token_num, embedding_dim]
+        return pooled
 
     def regularization(self, x):
         assert x.size(-1) == 768
         x = F.normalize(x, p=2, dim=-1)
         return x
 
-    # Required
     def forward(self, batch, time_pool=None, freq_pool=None):
         assert batch.size(-2) == 1024 and batch.size(-1) == 128
 
@@ -414,17 +381,13 @@ class AudioMAEConditionCTPoolRand(nn.Module):
         for p in self.audiomae.parameters():
             p.requires_grad = False
 
-    # Required
     def get_unconditional_condition(self, batchsize):
         param = next(self.audiomae.parameters())
         assert param.requires_grad == False
         device = param.device
-        # time_pool, freq_pool = max(self.time_pooling_factors), max(self.freq_pooling_factors)
         time_pool, freq_pool = min(self.eval_time_pooling, 64), min(
             self.eval_freq_pooling, 8
         )
-        # time_pool = self.time_pooling_factors[np.random.choice(list(range(len(self.time_pooling_factors))))]
-        # freq_pool = self.freq_pooling_factors[np.random.choice(list(range(len(self.freq_pooling_factors))))]
         token_num = int(512 / (time_pool * freq_pool))
         return [
             torch.zeros((batchsize, token_num, 768)).to(device).float(),
@@ -445,8 +408,7 @@ class AudioMAEConditionCTPoolRand(nn.Module):
                         np.random.choice(list(range(len(self.time_pooling_factors))))
                     ],
                 )
-                # freq_pool = self.freq_pooling_factors[np.random.choice(list(range(len(self.freq_pooling_factors))))]
-                freq_pool = min(8, time_pool)  # TODO here I make some modification.
+                freq_pool = min(8, time_pool)
         else:
             time_pool, freq_pool = min(self.eval_time_pooling, 64), min(
                 self.eval_freq_pooling, 8
@@ -461,16 +423,15 @@ class AudioMAEConditionCTPoolRand(nn.Module):
 
         pooled = (
             self.avgpooling(representation) + self.maxpooling(representation)
-        ) / 2  # [bs, embedding_dim, time_token_num, freq_token_num]
+        ) / 2
         pooled = pooled.flatten(2).transpose(1, 2)
-        return pooled  # [bs, token_num, embedding_dim]
+        return pooled
 
     def regularization(self, x):
         assert x.size(-1) == 768
         x = F.normalize(x, p=2, dim=-1)
         return x
 
-    # Required
     def forward(self, batch, time_pool=None, freq_pool=None):
         assert batch.size(-2) == 1024 and batch.size(-1) == 128
 
@@ -510,12 +471,12 @@ class CLAPAudioEmbeddingClassifierFreev2(nn.Module):
         training_mode=True,
     ):
         super().__init__()
-        self.device = "cpu"  # The model itself is on cpu
+        self.device = "cpu"
         self.cuda = enable_cuda
         self.precision = "fp32"
-        self.amodel = amodel  # or 'PANN-14'
-        self.tmodel = "roberta"  # the best text encoder in our training
-        self.enable_fusion = False  # False if you do not want to use the fusion model
+        self.amodel = amodel
+        self.tmodel = "roberta"
+        self.enable_fusion = False
         self.fusion_type = "aff_2d"
         self.pretrained = pretrained_path
         self.embed_mode = embed_mode
@@ -579,7 +540,6 @@ class CLAPAudioEmbeddingClassifierFreev2(nn.Module):
         return start + (end - start) * val
 
     def _random_mute(self, waveform):
-        # waveform: [bs, t-steps]
         t_steps = waveform.size(-1)
         for i in range(waveform.size(0)):
             mute_size = int(
@@ -590,11 +550,9 @@ class CLAPAudioEmbeddingClassifierFreev2(nn.Module):
         return waveform
 
     def cos_similarity(self, waveform, text):
-        # waveform: [bs, t_steps]
         original_embed_mode = self.embed_mode
         with torch.no_grad():
             self.embed_mode = "audio"
-            # MPS currently does not support ComplexFloat dtype and operator 'aten::_fft_r2c'
             if self.cuda:
                 audio_emb = self(waveform.cuda())
             else:
@@ -611,8 +569,6 @@ class CLAPAudioEmbeddingClassifierFreev2(nn.Module):
         )[0:1]
 
     def forward(self, batch):
-        # If you want this conditioner to be unconditional, set self.unconditional_prob = 1.0
-        # If you want this conditioner to be fully conditional, set self.unconditional_prob = 0.0
         if self.model.training == True and not self.training_mode:
             print(
                 "The pretrained CLAP model should always be in eval mode. Reloading model just in case you change the parameters."
@@ -633,23 +589,11 @@ class CLAPAudioEmbeddingClassifierFreev2(nn.Module):
         if self.unconditional_token is None:
             self.build_unconditional_emb()
 
-        # if(self.training_mode):
-        #     assert self.model.training == True
-        # else:
-        #     assert self.model.training == False
-
-        # the 'fusion' truncate mode can be changed to 'rand_trunc' if run in unfusion mode
         if self.embed_mode == "audio":
             if not self.training:
                 print("INFO: clap model calculate the audio embedding as condition")
             with torch.no_grad():
-                # assert (
-                #     self.sampling_rate == 16000
-                # ), "We only support 16000 sampling rate"
 
-                # if self.random_mute:
-                #     batch = self._random_mute(batch)
-                # batch: [bs, 1, t-samples]
                 if self.sampling_rate != 48000:
                     batch = torchaudio.functional.resample(
                         batch, orig_freq=self.sampling_rate, new_freq=48000
@@ -657,8 +601,6 @@ class CLAPAudioEmbeddingClassifierFreev2(nn.Module):
                 audio_data = batch.squeeze(1).to("cpu")
                 self.mel_transform = self.mel_transform.to(audio_data.device)
                 mel = self.mel_transform(audio_data)
-                # The training data module initializes a RoBERTa tokenizer.
-                # Keep that optional dependency out of VAE-only SR imports.
                 from audiosr.clap.training.data import get_audio_features
 
                 audio_dict = get_audio_features(
@@ -669,11 +611,9 @@ class CLAPAudioEmbeddingClassifierFreev2(nn.Module):
                     data_filling="repeatpad",
                     audio_cfg=self.model_cfg["audio_cfg"],
                 )
-                # [bs, 512]
                 embed = self.model.get_audio_embedding(audio_dict)
         elif self.embed_mode == "text":
             with torch.no_grad():
-                # the 'fusion' truncate mode can be changed to 'rand_trunc' if run in unfusion mode
                 text_data = self.tokenizer(batch)
 
                 if isinstance(batch, str) or (
@@ -688,7 +628,6 @@ class CLAPAudioEmbeddingClassifierFreev2(nn.Module):
         for i in range(embed.size(0)):
             if self.make_decision(self.unconditional_prob):
                 embed[i] = self.unconditional_token
-        # embed = torch.randn((batch.size(0), 1, 512)).type_as(batch)
         return embed.detach()
 
     def tokenizer(self, text):

@@ -2,7 +2,6 @@ import argparse
 
 
 def get_default_params(model_name):
-    # Params from paper (https://arxiv.org/pdf/2103.00020.pdf)
     model_name = model_name.lower()
     if "vit" in model_name:
         return {"lr": 5.0e-4, "beta1": 0.9, "beta2": 0.98, "eps": 1.0e-6}
@@ -355,7 +354,6 @@ def parse_args():
         action="store_true",
         help="torch.jit.trace the model for inference / eval only",
     )
-    # arguments for distributed training
     parser.add_argument(
         "--dist-url",
         default="env://",
@@ -416,7 +414,6 @@ def parse_args():
         help="The dataset of selecting top-k checkpoint.",
     )
 
-    # @R10, @R@5, @R1, mAP@10
     parser.add_argument(
         "--top-k-checkpoint-select-metric",
         type=str,
@@ -524,7 +521,6 @@ def parse_args():
         "--sleep", type=float, default=0, help="sleep n seconds before start training"
     )
 
-    # variable length processing
     parser.add_argument(
         "--enable-fusion",
         default=False,
@@ -554,7 +550,6 @@ def parse_args():
 
     args = parser.parse_args()
 
-    # If some params are not passed, we use the default values based on model name.
     default_params = get_default_params(args.amodel)
     for name, val in default_params.items():
         if getattr(args, name) is None:

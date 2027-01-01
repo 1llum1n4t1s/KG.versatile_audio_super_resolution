@@ -37,11 +37,8 @@ _LSD_N_FFT = 2048
 _LSD_HOP = 512
 _LSD_FLOOR = 1e-8
 _ENVELOPE_BANDS_PER_OCTAVE = 3
-# How far below the reference's loudest bin still counts as content rather than
-# the recording's noise floor.
 _REFERENCE_FLOOR_MARGIN_DB = 10.0
 _REFERENCE_FLOOR_QUANTILE = 0.02
-# A scored band narrower than this cannot separate configurations.
 _MIN_SCORED_BAND_HZ = 4000.0
 _MIN_USEFUL_IMPROVEMENT = 0.02
 
@@ -186,8 +183,6 @@ def load_reference(path, offset_s, duration_s):
         else:
             waveform = source.read(dtype="float32", always_2d=True)
     waveform = torch.from_numpy(np.ascontiguousarray(waveform.T))
-    # A single channel keeps the comparison about the sampler rather than about
-    # how channels are blended.
     waveform = waveform.mean(dim=0, keepdim=True)
 
     if sample_rate != _SAMPLE_RATE:
@@ -309,7 +304,6 @@ def scored_band_distance(reference, estimate, low_bin, high_bin):
     band = error[low_bin : high_bin + 1]
     if band.shape[0] == 0:
         return float("nan")
-    # LSD averages the per-frame root-mean-square error across frequency.
     return float(torch.mean(torch.sqrt(torch.mean(band, dim=0))))
 
 

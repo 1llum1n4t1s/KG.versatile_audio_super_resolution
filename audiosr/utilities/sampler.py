@@ -263,7 +263,7 @@ class BatchBalanceClassSampler(Sampler):
         Returns:
             number of samples in an epoch
         """
-        return self._num_batches  # * self._batch_size
+        return self._num_batches
 
     def __iter__(self) -> Iterator[int]:
         """

@@ -31,9 +31,7 @@ def build_dataset(is_train, args):
 def build_transform(is_train, args):
     mean = IMAGENET_DEFAULT_MEAN
     std = IMAGENET_DEFAULT_STD
-    # train transform
     if is_train:
-        # this should always dispatch to transforms_imagenet_train
         transform = create_transform(
             input_size=args.input_size,
             is_training=True,
@@ -48,7 +46,6 @@ def build_transform(is_train, args):
         )
         return transform
 
-    # eval transform
     t = []
     if args.input_size <= 224:
         crop_pct = 224 / 256
@@ -58,7 +55,7 @@ def build_transform(is_train, args):
     t.append(
         transforms.Resize(
             size, interpolation=PIL.Image.BICUBIC
-        ),  # to maintain same ratio w.r.t. 224 images
+        ),
     )
     t.append(transforms.CenterCrop(args.input_size))
 

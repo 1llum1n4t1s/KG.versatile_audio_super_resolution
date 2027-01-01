@@ -64,11 +64,9 @@ def load_openai_model(
         )
 
     try:
-        # loading JIT archive
         model = torch.jit.load(model_path, map_location=device if jit else "cpu").eval()
         state_dict = None
     except RuntimeError:
-        # loading saved state dict
         if jit:
             warnings.warn(
                 f"File {model_path} is not a JIT archive. Loading as a state dict instead"
@@ -91,7 +89,6 @@ def load_openai_model(
             model.float()
         return model
 
-    # patch the device names
     device_holder = torch.jit.trace(
         lambda: torch.ones([]).to(torch.device(device)), example_inputs=[]
     )
@@ -121,7 +118,6 @@ def load_openai_model(
     patch_device(model.encode_audio)
     patch_device(model.encode_text)
 
-    # patch dtype to float32 on CPU
     if str(device) == "cpu":
         float_holder = torch.jit.trace(
             lambda: torch.ones([]).float(), example_inputs=[]
@@ -144,7 +140,7 @@ def load_openai_model(
                     for i in [
                         1,
                         2,
-                    ]:  # dtype can be the second or third argument to aten::to()
+                    ]:
                         if inputs[i].node()["value"] == 5:
                             inputs[i].node().copyAttributes(float_node)
 

@@ -195,7 +195,7 @@ def setup_for_distributed(is_master):
         force = force or (get_world_size() > 8)
         if is_master or force:
             now = datetime.datetime.now().time()
-            builtin_print("[{}] ".format(now), end="")  # print with time stamp
+            builtin_print("[{}] ".format(now), end="")
             builtin_print(*args, **kwargs)
 
     builtins.print = print
@@ -242,7 +242,6 @@ def init_distributed_mode(args):
         os.environ["LOCAL_RANK"] = str(args.gpu)
         os.environ["RANK"] = str(args.rank)
         os.environ["WORLD_SIZE"] = str(args.world_size)
-        # ["RANK", "WORLD_SIZE", "MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK"]
     elif "RANK" in os.environ and "WORLD_SIZE" in os.environ:
         args.rank = int(os.environ["RANK"])
         args.world_size = int(os.environ["WORLD_SIZE"])
@@ -252,7 +251,7 @@ def init_distributed_mode(args):
         args.gpu = args.rank % torch.cuda.device_count()
     else:
         print("Not using distributed mode")
-        setup_for_distributed(is_master=True)  # hack
+        setup_for_distributed(is_master=True)
         args.distributed = False
         return
 
@@ -297,7 +296,7 @@ class NativeScalerWithGradNormCount:
                 assert parameters is not None
                 self._scaler.unscale_(
                     optimizer
-                )  # unscale the gradients of optimizer's assigned params in-place
+                )
                 norm = torch.nn.utils.clip_grad_norm_(parameters, clip_grad)
             else:
                 self._scaler.unscale_(optimizer)
@@ -392,7 +391,6 @@ def all_reduce_mean(x):
         return x
 
 
-# utils
 @torch.no_grad()
 def concat_all_gather(tensor):
     """
@@ -409,41 +407,34 @@ def concat_all_gather(tensor):
 
 
 def merge_vmae_to_avmae(avmae_state_dict, vmae_ckpt):
-    # keys_to_copy=['pos_embed','patch_embed']
-    # replaced=0
 
     vmae_ckpt["cls_token"] = vmae_ckpt["cls_token_v"]
     vmae_ckpt["mask_token"] = vmae_ckpt["mask_token_v"]
 
-    # pos_emb % not trainable, use default
-    pos_embed_v = vmae_ckpt["pos_embed_v"]  # 1,589,768
-    pos_embed = pos_embed_v[:, 1:, :]  # 1,588,768
+    pos_embed_v = vmae_ckpt["pos_embed_v"]
+    pos_embed = pos_embed_v[:, 1:, :]
     cls_embed = pos_embed_v[:, 0, :].unsqueeze(1)
-    pos_embed = pos_embed.reshape(1, 2, 14, 14, 768).sum(dim=1)  # 1, 14, 14, 768
+    pos_embed = pos_embed.reshape(1, 2, 14, 14, 768).sum(dim=1)
     print("Position interpolate from 14,14 to 64,8")
-    pos_embed = pos_embed.permute(0, 3, 1, 2)  # 1, 14,14,768 -> 1,768,14,14
+    pos_embed = pos_embed.permute(0, 3, 1, 2)
     pos_embed = torch.nn.functional.interpolate(
         pos_embed, size=(64, 8), mode="bicubic", align_corners=False
     )
     pos_embed = pos_embed.permute(0, 2, 3, 1).flatten(
         1, 2
-    )  # 1, 14, 14, 768 => 1, 196,768
+    )
     pos_embed = torch.cat((cls_embed, pos_embed), dim=1)
     assert vmae_ckpt["pos_embed"].shape == pos_embed.shape
     vmae_ckpt["pos_embed"] = pos_embed
-    # patch_emb
-    # aggregate 3 channels in video-rgb ckpt to 1 channel for audio
-    v_weight = vmae_ckpt["patch_embed_v.proj.weight"]  # 768,3,2,16,16
+    v_weight = vmae_ckpt["patch_embed_v.proj.weight"]
     new_proj_weight = torch.nn.Parameter(v_weight.sum(dim=2).sum(dim=1).unsqueeze(1))
     assert new_proj_weight.shape == vmae_ckpt["patch_embed.proj.weight"].shape
     vmae_ckpt["patch_embed.proj.weight"] = new_proj_weight
     vmae_ckpt["patch_embed.proj.bias"] = vmae_ckpt["patch_embed_v.proj.bias"]
 
-    # hack
     vmae_ckpt["norm.weight"] = vmae_ckpt["norm_v.weight"]
     vmae_ckpt["norm.bias"] = vmae_ckpt["norm_v.bias"]
 
-    # replace transformer encoder
     for k, v in vmae_ckpt.items():
         if k.startswith("blocks."):
             kk = k.replace("blocks.", "blocks_v.")

@@ -30,7 +30,6 @@ class iAFF(nn.Module):
         inter_channels = int(channels // r)
 
         if type == "1D":
-            # 本地注意力
             self.local_att = nn.Sequential(
                 nn.Conv1d(channels, inter_channels, kernel_size=1, stride=1, padding=0),
                 nn.BatchNorm1d(inter_channels),
@@ -39,7 +38,6 @@ class iAFF(nn.Module):
                 nn.BatchNorm1d(channels),
             )
 
-            # 全局注意力
             self.global_att = nn.Sequential(
                 nn.AdaptiveAvgPool1d(1),
                 nn.Conv1d(channels, inter_channels, kernel_size=1, stride=1, padding=0),
@@ -49,7 +47,6 @@ class iAFF(nn.Module):
                 nn.BatchNorm1d(channels),
             )
 
-            # 第二次本地注意力
             self.local_att2 = nn.Sequential(
                 nn.Conv1d(channels, inter_channels, kernel_size=1, stride=1, padding=0),
                 nn.BatchNorm1d(inter_channels),
@@ -57,7 +54,6 @@ class iAFF(nn.Module):
                 nn.Conv1d(inter_channels, channels, kernel_size=1, stride=1, padding=0),
                 nn.BatchNorm1d(channels),
             )
-            # 第二次全局注意力
             self.global_att2 = nn.Sequential(
                 nn.AdaptiveAvgPool1d(1),
                 nn.Conv1d(channels, inter_channels, kernel_size=1, stride=1, padding=0),
@@ -67,7 +63,6 @@ class iAFF(nn.Module):
                 nn.BatchNorm1d(channels),
             )
         elif type == "2D":
-            # 本地注意力
             self.local_att = nn.Sequential(
                 nn.Conv2d(channels, inter_channels, kernel_size=1, stride=1, padding=0),
                 nn.BatchNorm2d(inter_channels),
@@ -76,7 +71,6 @@ class iAFF(nn.Module):
                 nn.BatchNorm2d(channels),
             )
 
-            # 全局注意力
             self.global_att = nn.Sequential(
                 nn.AdaptiveAvgPool2d(1),
                 nn.Conv2d(channels, inter_channels, kernel_size=1, stride=1, padding=0),
@@ -86,7 +80,6 @@ class iAFF(nn.Module):
                 nn.BatchNorm2d(channels),
             )
 
-            # 第二次本地注意力
             self.local_att2 = nn.Sequential(
                 nn.Conv2d(channels, inter_channels, kernel_size=1, stride=1, padding=0),
                 nn.BatchNorm2d(inter_channels),
@@ -94,7 +87,6 @@ class iAFF(nn.Module):
                 nn.Conv2d(inter_channels, channels, kernel_size=1, stride=1, padding=0),
                 nn.BatchNorm2d(channels),
             )
-            # 第二次全局注意力
             self.global_att2 = nn.Sequential(
                 nn.AdaptiveAvgPool2d(1),
                 nn.Conv2d(channels, inter_channels, kernel_size=1, stride=1, padding=0),

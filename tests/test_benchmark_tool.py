@@ -67,7 +67,6 @@ def test_invalid_config_specifications_are_rejected(tool, specification):
 def test_degradation_removes_energy_above_the_cutoff(tool):
     duration = 48000
     time_axis = torch.arange(duration, dtype=torch.float32) / 48000
-    # One tone well inside the retained band and one well above it.
     waveform = (
         torch.sin(2 * math.pi * 1000 * time_axis)
         + torch.sin(2 * math.pi * 18000 * time_axis)
@@ -150,8 +149,6 @@ def test_reference_top_bin_finds_where_the_reference_stops(tool, floor_db):
     band_limited = band_limited + hiss * 0.1 * 10 ** (floor_db / 20)
 
     assert tool.reference_top_bin(waveform) > 900
-    # The analysis window smears the edge across a few bins, so the detected
-    # top only has to land on it rather than exactly at it.
     assert abs(tool.reference_top_bin(band_limited) - edge_bin) < 16
 
 
@@ -168,7 +165,6 @@ def test_reference_top_bin_keeps_a_steep_spectrum_that_never_cliffs(tool):
         return_complex=True,
     )
     bins = torch.arange(spectrum.shape[0]).reshape(-1, 1)
-    # 120 dB of tilt across the band, with no cliff anywhere.
     spectrum = spectrum * 10 ** (-6.0 * bins / spectrum.shape[0])
     sloped = torch.istft(
         spectrum, n_fft=2048, hop_length=512, window=torch.hann_window(2048),
@@ -179,8 +175,6 @@ def test_reference_top_bin_keeps_a_steep_spectrum_that_never_cliffs(tool):
     bin_count = 1 + 2048 // 2
     assert top > 0.8 * bin_count
 
-    # A cut taken 60 dB below the loudest bin would throw away half the band
-    # that this reference can still judge.
     bin_energy = tool._magnitude(sloped).mean(dim=-1)
     peak = float(bin_energy.max())
     peak_relative = int(
@@ -339,8 +333,6 @@ def test_envelope_distance_accepts_a_different_draw_of_the_same_noise(tool):
     per_bin_other = tool.scored_band_distance(reference, other_draw, 200, 600)
 
     assert envelope_other < 0.25 * envelope_silence
-    # The per-bin metric charges the correct restoration a large distance
-    # anyway, because no two draws agree bin by bin. The envelope does not.
     assert per_bin_other > 5 * envelope_other
 
 
@@ -362,7 +354,6 @@ def test_envelope_band_edges_cover_the_range_without_gaps(tool):
     assert edges[-1] == 631
     widths = [stop - start for start, stop in zip(edges, edges[1:])]
     assert all(width >= 1 for width in widths)
-    # Log spacing: the top band is wider than the bottom one.
     assert widths[-1] > widths[0]
 
 
@@ -389,8 +380,6 @@ def test_quiet_frame_excess_is_negative_for_a_muted_estimate(tool):
 
     excess = tool.quiet_frame_excess_db(reference, reference * 0.1, 100, 800)
 
-    # A uniform level drop cannot register: both signals are normalized to
-    # unit RMS first, so only a change in distribution moves the number.
     assert abs(excess) < 1.0
 
 
