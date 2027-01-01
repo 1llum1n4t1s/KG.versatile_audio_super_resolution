@@ -158,7 +158,6 @@ def test_batched_band_replacement_matches_the_librosa_reference():
     sources, generateds, expected = [], [], []
     for item in range(3):
         source = rng.normal(0, 0.2, 8192).astype(np.float32)
-        # Give the source a genuine band limit so the crossover is meaningful.
         source_stft = librosa.stft(source)
         source_stft[300 + 100 * item :, :] = 0
         source = librosa.istft(source_stft, length=8192).astype(np.float32)
@@ -236,7 +235,6 @@ def test_mel_replace_matches_the_per_item_loop():
     """The vectorised crossover must reproduce the scan it replaces."""
     torch.manual_seed(7)
     lowpass_mel = torch.randn(3, 16, 64) * 0.5
-    # Decay the upper bins so each item lands on a different crossover.
     for item in range(3):
         lowpass_mel[item, :, 20 + 10 * item :] -= 12.0
     samples = torch.randn(3, 1, 16, 64)
@@ -485,8 +483,6 @@ def test_second_order_dpm_solver_keeps_one_network_call_per_step():
         unconditional_conditioning=unconditional,
     )
 
-    # The correction term has to actually change the trajectory, otherwise the
-    # second-order branch would be silently inert.
     assert not torch.allclose(second_order, first_order, rtol=1e-4, atol=1e-5)
 
 
@@ -592,7 +588,6 @@ def test_mel_replace_aligns_a_host_source_to_the_sample():
 
     assert replaced.dtype == torch.float32
     assert replaced.device == samples.device
-    # Something below the crossover must actually have been substituted.
     assert not torch.equal(replaced, samples)
 
 
@@ -691,3 +686,63 @@ def test_the_schedule_cache_separates_discretisations():
     assert trailing.ddim_timesteps[-1] == _TRAINING_TIMESTEPS - 1
     assert uniform_timesteps[-1] < _TRAINING_TIMESTEPS - 1
     assert not np.array_equal(uniform_timesteps, trailing.ddim_timesteps)
+
+
+def test_ddpm_sampler_follows_the_full_schedule_with_guidance():
+    model = object.__new__(ddpm.LatentDiffusion)
+    torch.nn.Module.__init__(model)
+    model.channels, model.latent_t_size, model.latent_f_size = 2, 4, 4
+    model.num_timesteps_cond = 1
+    model.v_posterior = 0.0
+    model.parameterization = "v"
+    model.register_schedule(beta_schedule="cosine", timesteps=8)
+    visited = []
+
+    def apply_model(x, t, cond):
+        visited.append(int(t[0]))
+        return torch.zeros_like(x)
+
+    model.apply_model = apply_model
+    conditioning = {"concat": torch.ones(1, 2, 4, 4)}
+
+    samples, _ = model.sample_log(
+        cond=conditioning,
+        batch_size=1,
+        ddim_steps=3,
+        sampler="ddpm",
+        unconditional_guidance_scale=3.5,
+        unconditional_conditioning=conditioning,
+    )
+
+    assert visited == list(range(7, -1, -1))
+    assert samples.shape == (1, 2, 4, 4)
+    assert torch.isfinite(samples).all()
+
+
+@pytest.mark.parametrize("discretize", ["uniform", "trailing", "quad"])
+@pytest.mark.parametrize("sampler_name", ["DDIMSampler", "DPMSolverSampler"])
+def test_a_single_step_recovers_what_a_perfect_model_predicts(sampler_name, discretize):
+    model = _VelocitySamplerModel()
+    target = torch.randn(1, 1, 32, 32, generator=torch.Generator().manual_seed(1))
+
+    def apply_model(x, t, _conditioning):
+        signal = model.sqrt_alphas_cumprod[t].view(-1, 1, 1, 1)
+        noise = model.sqrt_one_minus_alphas_cumprod[t].view(-1, 1, 1, 1)
+        return (signal * x - target) / noise
+
+    model.apply_model = apply_model
+    sampler = getattr(ddpm, sampler_name)(model, device=model.device)
+    torch.manual_seed(0)
+
+    samples, _ = sampler.sample(
+        1,
+        1,
+        (1, 32, 32),
+        {"concat": torch.ones(1, 1, 1, 1)},
+        eta=1.0,
+        ddim_discretize=discretize,
+        verbose=False,
+    )
+
+    correlation = torch.corrcoef(torch.stack([samples.flatten(), target.flatten()]))
+    assert correlation[0, 1] > 0.95

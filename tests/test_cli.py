@@ -15,6 +15,13 @@ ROOT = Path(__file__).resolve().parents[1]
 CLI_PATH = ROOT / "audiosr" / "__main__.py"
 
 
+@pytest.fixture(autouse=True)
+def input_files(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    for name in ("input.wav", "song.wav", "first.wav", "second.wav"):
+        (tmp_path / name).touch()
+
+
 def load_cli_module():
     """Load the CLI source without importing audiosr's model package."""
     spec = importlib.util.spec_from_file_location("audiosr_cli_test_module", CLI_PATH)
@@ -209,7 +216,6 @@ def test_setup_metadata_and_requirements_are_synchronized(monkeypatch):
         for requirement in map(Requirement, namespace["REQUIRED"])
         if requirement.name in {"torch", "torchvision", "torchaudio"}
     }
-    # 公式CPU/CUDAとREADMEで案内する新旧AMD wheelの互換性を保つ。
     supported_versions = {
         "cpu": ("2.15.0", "0.29.2", "2.11.1"),
         "cuda": ("2.14.1", "0.29.1", "2.11.0"),
@@ -410,3 +416,94 @@ def test_an_explicit_suffix_is_left_alone(monkeypatch, tmp_path):
     )
 
     assert save_wave.call_args.kwargs["name"] == "song_mine"
+
+
+def _install_fake_runtime(monkeypatch, fake_audiosr):
+    monkeypatch.setitem(sys.modules, "audiosr", fake_audiosr)
+    monkeypatch.setitem(
+        sys.modules, "torch", SimpleNamespace(set_float32_matmul_precision=Mock())
+    )
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["-i", "missing.wav"],
+        ["-i", "input.wav", "--calibration", "missing.pt"],
+        ["-i", "input.wav", "--guidance_scale", "nan"],
+        ["-i", "input.wav", "--chunking", "--chunk_duration", "0"],
+        ["-i", "input.wav", "--chunking", "--overlap_duration", "-1"],
+        ["-i", "input.wav", "--chunking", "--overlap_duration", "15"],
+    ],
+)
+def test_main_rejects_unusable_arguments_before_building_a_model(
+    monkeypatch, tmp_path, arguments
+):
+    fake_audiosr = _fake_audiosr(Mock(), Mock(), Mock())
+    _install_fake_runtime(monkeypatch, fake_audiosr)
+    output = tmp_path / "output"
+
+    with pytest.raises(SystemExit) as error:
+        load_cli_module().main([*arguments, "-s", str(output)])
+
+    assert error.value.code == 2
+    fake_audiosr.build_model.assert_not_called()
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    "names,suffix,expected",
+    [
+        (("song.wav", "Song.flac"), "_x", ["song_x", "Song_x_2"]),
+        (("song.wav", "song.wav.flac"), "", ["song", "song_2"]),
+        (("one.wav", "two.wav"), "/r", ["r", "r_2"]),
+        (("\u304c.wav", "\u304b\u3099.wav"), "", ["\u304c", "\u304b\u3099_2"]),
+    ],
+)
+def test_main_keeps_results_with_the_same_file_name_apart(
+    monkeypatch, tmp_path, names, suffix, expected
+):
+    paths = [tmp_path / folder / name for folder, name in zip("ab", names)]
+    for path in paths:
+        path.parent.mkdir()
+        path.touch()
+    save_wave = Mock()
+    fake_audiosr = _fake_audiosr(Mock(return_value="waveform"), Mock(), save_wave)
+    fake_audiosr.read_list = Mock(return_value=[str(path) for path in paths])
+    _install_fake_runtime(monkeypatch, fake_audiosr)
+
+    load_cli_module().main(["-il", "inputs.txt", "-s", str(tmp_path), "--suffix", suffix])
+
+    assert [item.kwargs["name"] for item in save_wave.call_args_list] == expected
+
+
+def test_main_does_not_reuse_a_directory_created_in_the_same_second(
+    monkeypatch, tmp_path
+):
+    save_wave = Mock()
+    _install_fake_runtime(
+        monkeypatch, _fake_audiosr(Mock(return_value="waveform"), Mock(), save_wave)
+    )
+    cli = load_cli_module()
+
+    for _ in range(2):
+        cli.main(["-i", "input.wav", "-s", str(tmp_path)])
+
+    assert [item.kwargs["savepath"] for item in save_wave.call_args_list] == [
+        str(tmp_path / "timestamp"),
+        str(tmp_path / "timestamp_2"),
+    ]
+
+
+def test_an_empty_save_path_means_the_current_directory(monkeypatch, tmp_path):
+    source = tmp_path / "input.wav"
+    source.touch()
+    monkeypatch.chdir(tmp_path)
+    save_wave = Mock()
+    _install_fake_runtime(
+        monkeypatch, _fake_audiosr(Mock(return_value="waveform"), Mock(), save_wave)
+    )
+
+    load_cli_module().main(["-i", str(source), "-s", ""])
+
+    assert (tmp_path / "timestamp").is_dir()

@@ -255,7 +255,7 @@ def _gains_from_envelopes(model, restored_envelope, source_envelope, edges):
     return gains_db, cutoff
 
 
-def _gains_to_bins(gains_db, edges, n_bins):
+def _gains_to_bins(gains_db, edges, n_bins, protected_bins):
     """Spread band gains across bins, linearly interpolated between centers."""
     centers = torch.tensor(
         [(start + stop - 1) / 2.0 for start, stop in zip(edges, edges[1:])],
@@ -269,7 +269,7 @@ def _gains_to_bins(gains_db, edges, n_bins):
     lower = gains_db[position - 1]
     upper = gains_db[position]
     interpolated = lower + (upper - lower) * weight.unsqueeze(-1)
-    interpolated[: edges[0]] = 0.0
+    interpolated[:protected_bins] = 0.0
     return interpolated
 
 
@@ -288,7 +288,9 @@ def apply_calibration(restored, source, model):
             f"{restored.size(0)}"
         )
 
-    length = restored.size(-1)
+    original_length = restored.size(-1)
+    length = max(original_length, _N_FFT // 2 + 1)
+    restored = torch.nn.functional.pad(restored, (0, length - original_length))
     if source.size(-1) < length:
         source = torch.nn.functional.pad(source, (0, length - source.size(-1)))
     else:
@@ -300,12 +302,15 @@ def apply_calibration(restored, source, model):
         spectrum = _spectrum(restored[channel])
         source_envelope = band_envelope(source[channel], edges)
         restored_envelope = _envelope_from_spectrum(spectrum, edges)
-        gains_db, _cutoff = _gains_from_envelopes(
+        gains_db, cutoff = _gains_from_envelopes(
             model, restored_envelope, source_envelope, edges
         )
         frames = min(spectrum.shape[-1], gains_db.shape[-1])
         gain = 10.0 ** (
-            _gains_to_bins(gains_db[:, :frames], edges, spectrum.shape[0]) / 20.0
+            _gains_to_bins(
+                gains_db[:, :frames], edges, spectrum.shape[0], edges[cutoff + 1]
+            )
+            / 20.0
         )
         calibrated = spectrum[:, :frames] * gain.to(spectrum.real.dtype)
         window = torch.hann_window(
@@ -321,4 +326,4 @@ def apply_calibration(restored, source, model):
                 length=length,
             )
         )
-    return torch.stack(outputs)
+    return torch.stack(outputs)[..., :original_length]

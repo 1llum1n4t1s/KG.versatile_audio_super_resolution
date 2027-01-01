@@ -1,14 +1,15 @@
 import inspect
 import sys
-import types
 import subprocess
 import textwrap
+import types
 from pathlib import Path
 
 import numpy as np
 import pytest
 import torch
 
+import audiosr.checkpoint as checkpoint
 import audiosr.pipeline as pipeline
 import audiosr.utils as utils
 from audiosr.latent_diffusion.models.ddpm import LatentDiffusion
@@ -67,17 +68,11 @@ def test_build_model_uses_safetensors_path_and_direct_state_dict(monkeypatch, tm
     _patch_model_constructor(monkeypatch)
     loaded = []
 
-    safetensors_torch = types.ModuleType("safetensors.torch")
-
     def fake_load_file(path, **kwargs):
         loaded.append((path, kwargs))
         return {"weight": torch.tensor(2)}
 
-    safetensors_torch.load_file = fake_load_file
-    safetensors = types.ModuleType("safetensors")
-    safetensors.torch = safetensors_torch
-    monkeypatch.setitem(sys.modules, "safetensors", safetensors)
-    monkeypatch.setitem(sys.modules, "safetensors.torch", safetensors_torch)
+    monkeypatch.setattr(checkpoint, "load_file", fake_load_file)
 
     model = pipeline.build_model(
         ckpt_path=Path(tmp_path / "model.safetensors"), device="cpu"
@@ -85,6 +80,19 @@ def test_build_model_uses_safetensors_path_and_direct_state_dict(monkeypatch, tm
 
     assert loaded == [(str(tmp_path / "model.safetensors"), {"device": "cpu"})]
     assert model.loaded[0] == {"weight": torch.tensor(2)}
+
+
+def test_build_model_reads_a_utf8_config_from_a_path(monkeypatch, tmp_path):
+    _patch_model_constructor(monkeypatch)
+    monkeypatch.setattr(pipeline, "load_checkpoint", lambda _path: {})
+    config_path = tmp_path / "設定.yaml"
+    config_path.write_text("model:\n  params:\n    note: 音声\n", encoding="utf-8")
+
+    model = pipeline.build_model(
+        ckpt_path=tmp_path / "model.bin", config=config_path, device="cpu"
+    )
+
+    assert model.kwargs["note"] == "音声"
 
 
 def test_pipeline_import_does_not_initialize_roberta_tokenizer():
@@ -119,14 +127,14 @@ def test_make_ddim_timesteps_rejects_invalid_step_count(steps):
 
 
 @pytest.mark.parametrize("method", ["uniform", "trailing", "quad"])
-@pytest.mark.parametrize("steps", [1, 17, 50, 500, 501, 800, 801, 999, 1000])
-def test_make_ddim_timesteps_matches_count_and_stays_in_bounds(method, steps):
-    timesteps = make_ddim_timesteps(method, steps, 1000, verbose=False)
+def test_make_ddim_timesteps_matches_count_and_stays_in_bounds(method):
+    for steps in range(1, 1001):
+        timesteps = make_ddim_timesteps(method, steps, 1000, verbose=False)
 
-    assert len(timesteps) == steps
-    assert np.all(np.diff(timesteps) > 0)
-    assert timesteps.min() >= 0
-    assert timesteps.max() <= 999
+        assert len(timesteps) == steps, steps
+        assert np.all(np.diff(timesteps) > 0), steps
+        assert timesteps.min() >= 0, steps
+        assert timesteps.max() <= 999, steps
 
 
 def test_make_ddim_timesteps_preserves_default_schedule():
@@ -232,8 +240,8 @@ def test_super_resolution_processes_stereo_and_returns_bct(monkeypatch):
     assert ddim_steps == [50, 50]
     assert seeds == [17, 17]
     assert result.shape == (1, 2, 3)
-    np.testing.assert_array_equal(result[0, 0], np.ones(3))
-    np.testing.assert_array_equal(result[0, 1], np.full(3, 2))
+    np.testing.assert_allclose(result[0, 0], np.full(3, 3))
+    np.testing.assert_allclose(result[0, 1], np.full(3, 6))
 
 
 def test_super_resolution_batch_groups_once_and_trims(monkeypatch):
@@ -546,9 +554,6 @@ def test_public_entry_points_reject_an_invalid_eta(bad_eta):
         pipeline.super_resolution(object(), "input.wav", ddim_eta=bad_eta)
 
 
-# --------------------------------------------------------- shared cond VAE ---
-
-
 def _cond_config(target=None):
     if target is None:
         target = pipeline._VAE_FEATURE_EXTRACT
@@ -621,7 +626,7 @@ def test_a_configuration_without_a_first_stage_shares_nothing():
 
 
 def test_build_model_drops_the_duplicated_conditioning_weights(monkeypatch, tmp_path):
-    FakeModel = _patch_model_constructor(monkeypatch)
+    _patch_model_constructor(monkeypatch)
     monkeypatch.setattr(pipeline, "default_audioldm_config", lambda _name: _cond_config())
     monkeypatch.setattr(
         pipeline.torch, "load", lambda *a, **k: {"state_dict": _cond_state_dict()}
@@ -646,6 +651,7 @@ def test_build_model_keeps_conditioning_weights_that_differ(monkeypatch, tmp_pat
     model = pipeline.build_model(ckpt_path=tmp_path / "model.bin", device="cpu")
 
     assert model.kwargs["share_first_stage_cond"] == ()
+    assert model.kwargs["use_ema"] is False
     assert "cond_stage_models.0.vae.encoder.weight" in model.loaded[0]
 
 
@@ -666,9 +672,6 @@ def test_the_feature_extractor_needs_exactly_one_source(kwargs):
 
     with pytest.raises(ValueError, match="exactly one"):
         VAEFeatureExtract(**kwargs)
-
-
-# ------------------------------------------------------ high rate passthrough ---
 
 
 def _tone(frequency, sample_rate, seconds=1.0, amplitude=1.0):
@@ -707,7 +710,6 @@ def test_a_96k_source_keeps_its_own_ultrasonic_band(tmp_path):
 
     assert rate == 96000
     assert output.shape == (1, 1, source.shape[-1])
-    # The 48 kHz restoration cannot hold the 30 kHz tone; the output does.
     ultrasonic = _band_energy(output[0, 0], 96000, 29000, 31000)
     audible = _band_energy(output[0, 0], 96000, 900, 1100)
     assert ultrasonic > 0.01 * audible
@@ -738,14 +740,25 @@ def test_a_48k_source_is_returned_unchanged(tmp_path):
 
 
 def test_a_44k_source_is_resampled_without_a_splice(tmp_path):
-    source = _tone(1000, 44100)
+    source = torch.cat([_tone(1000, 44100), torch.zeros(1)])
     path = _write_source(tmp_path, [source], 44100)
     restored = _downsample_to_model_rate(source.unsqueeze(0), 44100)
 
     output, rate = pipeline.restore_high_rate(restored, path)
 
     assert rate == 44100
-    assert abs(output.shape[-1] - source.shape[-1]) <= 2
+    assert output.shape == (1, 1, source.shape[-1])
+
+
+def test_a_very_short_96k_source_keeps_its_length(tmp_path):
+    source = _tone(1000, 96000)[:500]
+    path = _write_source(tmp_path, [source], 96000)
+    restored = _downsample_to_model_rate(source.unsqueeze(0), 96000)
+
+    output, _rate = pipeline.restore_high_rate(restored, path)
+
+    assert output.shape == (1, 1, 500)
+    assert np.isfinite(output).all()
 
 
 def test_an_explicit_target_rate_overrides_the_source(tmp_path):
@@ -789,3 +802,35 @@ def test_a_batched_restoration_is_rejected(tmp_path):
 
     with pytest.raises(ValueError, match="single item"):
         pipeline.restore_high_rate(restored.unsqueeze(0).repeat(2, 1, 1), path)
+
+
+def _identity_model():
+    return types.SimpleNamespace(
+        generate_batch=lambda batch, **_kwargs: batch["waveform"]
+    )
+
+
+@pytest.mark.parametrize("run", [pipeline.super_resolution, pipeline.super_resolution_long_audio])
+def test_overloaded_input_keeps_its_level_for_later_stages(monkeypatch, run):
+    source = 2.0 * torch.stack([_tone(440, 48000), 0.5 * _tone(440, 48000)])
+    monkeypatch.setattr(pipeline, "load_audio", lambda *_a, **_k: (source, 48000))
+
+    output = torch.as_tensor(run(_identity_model(), "input.wav"))
+
+    torch.testing.assert_close(output[0], source, atol=2e-3, rtol=0)
+
+
+def test_audio_beyond_the_recommended_length_warns(monkeypatch):
+    source = torch.zeros(1, 2 * pipeline._SEGMENT_SAMPLES + 1)
+    monkeypatch.setattr(pipeline, "load_audio", lambda *_a, **_k: (source, 48000))
+    monkeypatch.setattr(
+        pipeline,
+        "make_batch_for_super_resolution",
+        lambda _input, waveform=None: ({"waveform": torch.as_tensor(waveform)}, 0.0),
+    )
+    model = types.SimpleNamespace(
+        generate_batch=lambda batch, **_kwargs: batch["waveform"].view(1, 1, -1)
+    )
+
+    with pytest.warns(UserWarning, match="10.24 seconds"):
+        pipeline.super_resolution(model, "input.wav")

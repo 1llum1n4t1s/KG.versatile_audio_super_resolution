@@ -70,9 +70,6 @@ class DPMSolverSampler(DDIMSampler):
         if order not in _SUPPORTED_ORDERS:
             raise ValueError(f"order must be one of {_SUPPORTED_ORDERS}")
 
-        # DPM-Solver++ integrates the deterministic probability-flow ODE, so the
-        # stochastic term the eta schedule controls has no role here. Building
-        # the schedule at eta=0 keeps the alpha chain identical to DDIM's.
         self.make_schedule(
             ddim_num_steps=S,
             ddim_discretize=ddim_discretize,
@@ -136,7 +133,7 @@ class DPMSolverSampler(DDIMSampler):
         alphas, alphas_prev = self._ddim_step_coefficients[0], self._ddim_step_coefficients[1]
         timestep_rows = (
             torch.as_tensor(
-                np.ascontiguousarray(time_range), device=device, dtype=torch.long
+                time_range.copy(), device=device, dtype=torch.long
             )
             .unsqueeze(1)
             .expand(-1, batch_size)
@@ -159,7 +156,6 @@ class DPMSolverSampler(DDIMSampler):
                 assert len(ucg_schedule) == total_steps
                 unconditional_guidance_scale = ucg_schedule[i]
 
-            # Noise level of the current sample and of the one this step targets.
             alpha_t = alphas[index].sqrt().reshape(1, 1, 1, 1)
             sigma_t = (1.0 - alphas[index]).sqrt().reshape(1, 1, 1, 1)
             alpha_s = alphas_prev[index].sqrt().reshape(1, 1, 1, 1)
@@ -179,9 +175,6 @@ class DPMSolverSampler(DDIMSampler):
             )
             pred_x0 = self._predict_x0(img, ts, model_output, alpha_t, sigma_t)
 
-            # The multistep correction needs a usable previous estimate, and the
-            # final step drops to first order because the terminal step size is
-            # where the second-order extrapolation is least stable.
             use_second_order = (
                 order == 2
                 and previous_x0 is not None

@@ -144,7 +144,6 @@ class DDIMSampler(object):
             "alphas_cumprod_prev", to_torch(self.model.alphas_cumprod_prev)
         )
 
-        # calculations for diffusion q(x_t | x_{t-1}) and others
         self.register_buffer(
             "sqrt_alphas_cumprod", to_torch(torch.sqrt(alphas_cumprod_cpu_tensor))
         )
@@ -165,7 +164,6 @@ class DDIMSampler(object):
             to_torch(torch.sqrt(1.0 / alphas_cumprod_cpu_tensor - 1)),
         )
 
-        # ddim sampling parameters
         ddim_sigmas, ddim_alphas, ddim_alphas_prev = make_ddim_sampling_parameters(
             alphacums=alphas_cumprod_cpu,
             ddim_timesteps=self.ddim_timesteps,
@@ -271,27 +269,11 @@ class DDIMSampler(object):
         return_intermediates=True,
         fuse_cfg=False,
         unconditional_guidance_scale=1.0,
-        unconditional_conditioning=None,  # this has to come in the same format as the conditioning, # e.g. as encoded tokens, ...
+        unconditional_conditioning=None,
         dynamic_threshold=None,
         ucg_schedule=None,
         **kwargs,
     ):
-        # if conditioning is not None:
-        #     if isinstance(conditioning, dict):
-        #         ctmp = conditioning[list(conditioning.keys())[0]]
-        #         while isinstance(ctmp, list): ctmp = ctmp[0]
-        #         cbs = ctmp.shape[0]
-        #         if cbs != batch_size:
-        #             print(f"Warning: Got {cbs} conditionings but batch-size is {batch_size}")
-
-        #     elif isinstance(conditioning, list):
-        #         for ctmp in conditioning:
-        #             if ctmp.shape[0] != batch_size:
-        #                 print(f"Warning: Got {cbs} conditionings but batch-size is {batch_size}")
-
-        #     else:
-        #         if conditioning.shape[0] != batch_size:
-        #             print(f"Warning: Got {conditioning.shape[0]} conditionings but batch-size is {batch_size}")
 
         self.make_schedule(
             ddim_num_steps=S,
@@ -299,10 +281,8 @@ class DDIMSampler(object):
             ddim_eta=eta,
             verbose=verbose,
         )
-        # sampling
         C, H, W = shape
         size = (batch_size, C, H, W)
-        # print(f'Data shape for DDIM sampling is {size}, eta {eta}')
 
         samples, intermediates = self.ddim_sampling(
             conditioning,
@@ -392,7 +372,7 @@ class DDIMSampler(object):
         iterator = tqdm(time_range, desc="DDIM Sampler", total=total_steps)
         timestep_rows = (
             torch.as_tensor(
-                np.ascontiguousarray(time_range),
+                time_range.copy(),
                 device=device,
                 dtype=torch.long,
             )
@@ -409,7 +389,7 @@ class DDIMSampler(object):
                 assert x0 is not None
                 img_orig = self.model.q_sample(
                     x0, ts
-                )  # TODO: deterministic forward pass?
+                )
                 img = img_orig * mask + (1.0 - mask) * img
 
             if ucg_schedule is not None:
@@ -503,7 +483,6 @@ class DDIMSampler(object):
             if use_original_steps
             else self.ddim_sigmas
         )
-        # select parameters corresponding to the currently considered timestep
         if use_original_steps:
             a_t = torch.full((b, 1, 1, 1), alphas[index], device=device)
             a_prev = torch.full((b, 1, 1, 1), alphas_prev[index], device=device)
@@ -517,7 +496,6 @@ class DDIMSampler(object):
                 for values in self._ddim_step_coefficients
             )
 
-        # current prediction for x_0
         if self.model.parameterization != "v":
             pred_x0 = (x - sqrt_one_minus_at * e_t) / a_t.sqrt()
         else:
@@ -529,7 +507,6 @@ class DDIMSampler(object):
         if dynamic_threshold is not None:
             raise NotImplementedError()
 
-        # direction pointing to x_t
         dir_xt = (1.0 - a_prev - sigma_t**2).sqrt() * e_t
         noise = sigma_t * noise_like(x.shape, device, repeat_noise) * temperature
         if noise_dropout > 0.0:
@@ -615,8 +592,6 @@ class DDIMSampler(object):
 
     @torch.no_grad()
     def stochastic_encode(self, x0, t, use_original_steps=False, noise=None):
-        # fast, but does not allow for exact reconstruction
-        # t serves as an index to gather the correct alphas
         if use_original_steps:
             sqrt_alphas_cumprod = self.sqrt_alphas_cumprod
             sqrt_one_minus_alphas_cumprod = self.sqrt_one_minus_alphas_cumprod

@@ -16,8 +16,6 @@ import gradio as gr
 import numpy as np
 
 
-# Resolve model code only when inference starts. Importing this UI module must
-# not initialize tokenizers or require an accelerator runtime.
 super_resolution_batch = None
 load_audio = None
 _MODEL_CACHE: dict[str, Any] = {}
@@ -108,9 +106,6 @@ def _as_1d(audio: Any) -> np.ndarray:
     squeezed = np.squeeze(array)
     if squeezed.ndim == 1:
         return squeezed
-    # The pipeline promises one waveform per list entry.  This fallback keeps
-    # compatibility with old [batch, channel, samples] model outputs without
-    # accidentally using the batch dimension as the sample count.
     return np.asarray(squeezed).reshape(-1)
 
 
@@ -121,6 +116,7 @@ def _batch_results(
     ddim_steps: int,
     seed: int = 42,
     lowpass_seed: int | None = None,
+    discretize: str = "uniform",
 ) -> list[np.ndarray]:
     """Run the pipeline batch function and normalize its return container."""
 
@@ -137,9 +133,7 @@ def _batch_results(
             ) from exc
         super_resolution_batch = batch_function
 
-    # Keep the positional order matching the public pipeline contract:
-    # (model, waveforms, seed, ddim_steps, guidance_scale).
-    batch_kwargs = {}
+    batch_kwargs: dict[str, Any] = {"discretize": discretize}
     if lowpass_seed is not None:
         batch_kwargs["lowpass_seed"] = int(lowpass_seed)
     raw_results: Any = super_resolution_batch(
@@ -185,9 +179,6 @@ def _trim_and_normalize(
     if result.size == 0:
         return result
 
-    # AudioSR preserves the 48 kHz sample rate.  The batch pipeline already
-    # returns outputs trimmed to each input length, but retaining this guard is
-    # important for older pipelines and makes padding harmless.
     expected_length = len(chunk)
     if target_length is not None:
         expected_length = min(expected_length, max(int(target_length), 0))
@@ -249,11 +240,6 @@ def _crossfade_chunks(
                 current_overlap = current[:effective_overlap]
                 previous_overlap = previous[-effective_overlap:]
 
-                current_rms = float(np.sqrt(np.mean(np.square(current_overlap))))
-                previous_rms = float(np.sqrt(np.mean(np.square(previous_overlap))))
-                if current_rms > 0 and previous_rms > 0:
-                    fade_in = fade_in * np.sqrt(previous_rms / current_rms)
-
                 previous[-effective_overlap:] = (
                     previous_overlap * fade_out + current_overlap * fade_in
                 )
@@ -271,6 +257,7 @@ def process_audio_channel(
     ddim_steps: int,
     batch_size: int = 1,
     seed: int = 42,
+    discretize: str = "uniform",
 ) -> np.ndarray:
     """Process one channel in bounded batches while preserving chunk order."""
 
@@ -302,8 +289,6 @@ def process_audio_channel(
     for batch_start in range(0, len(chunks), batch_size):
         batch_chunks = chunks[batch_start : batch_start + batch_size]
         includes_last = batch_start + len(batch_chunks) == len(chunks)
-        # A batch API has one DDIM-step value for the entire batch. Preserve
-        # the value selected in the UI for every chunk in that batch.
         batch_steps = _bounded_ddim_steps(
             ddim_steps,
             len(batch_chunks[-1]),
@@ -322,6 +307,7 @@ def process_audio_channel(
             batch_steps,
             seed=int(seed) + batch_start,
             lowpass_seed=int(seed),
+            discretize=discretize,
         )
         for result, chunk in zip(batch_results, batch_chunks):
             processed_results.append(_trim_and_normalize(result, chunk))
@@ -355,10 +341,15 @@ def inference(
     ddim_steps: int,
     batch_size: int = 1,
     seed: int = 42,
+    discretize: str = "uniform",
 ):
     """Load, process, and return mono or multi-channel audio without reshaping it."""
 
-    audiosr = _get_model(model_name)
+    if not audio_file:
+        raise gr.Error("Select an input audio file.")
+    if seed is None:
+        raise gr.Error("Enter a seed.")
+
     global load_audio
     if load_audio is None:
         from audiosr.utils import load_audio as canonical_load_audio
@@ -372,6 +363,10 @@ def inference(
 
     if audio.ndim != 2:
         raise ValueError(f"expected channels-first audio, got {audio.shape}")
+    if audio.shape[-1] == 0:
+        raise gr.Error("The input audio contains no samples.")
+
+    audiosr = _get_model(model_name)
     channels = [audio[index] for index in range(audio.shape[0])]
 
     processed_channels = []
@@ -385,6 +380,7 @@ def inference(
                 ddim_steps,
                 batch_size=batch_size,
                 seed=int(seed) + channel_index * 1_000_003,
+                discretize=discretize,
             )
         )
 
@@ -394,8 +390,6 @@ def inference(
         lengths = {len(channel) for channel in processed_channels}
         if len(lengths) != 1:
             raise ValueError("processed channels have different sample lengths")
-        # Gradio expects samples on the first axis for multi-channel numpy
-        # audio.  Channel count and ordering are retained exactly.
         final_audio = np.stack(processed_channels, axis=1)
 
     final_audio = convert_audio_for_gradio(final_audio)
@@ -414,6 +408,12 @@ def create_interface() -> gr.Interface:
             gr.Slider(1, 100, value=50, step=1, label="DDIM Steps"),
             gr.Slider(1, 8, value=1, step=1, label="Batch Size"),
             gr.Number(value=42, precision=0, label="Seed"),
+            gr.Dropdown(
+                ["uniform", "trailing", "quad"],
+                value="uniform",
+                label="Timestep Spacing",
+                info="Use trailing when lowering DDIM Steps to 20, 25, or another divisor of 1000.",
+            ),
         ],
         outputs=gr.Audio(type="numpy", label="Output Audio"),
         title="AudioSR",

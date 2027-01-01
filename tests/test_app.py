@@ -3,6 +3,7 @@ import sys
 import types
 
 import numpy as np
+import pytest
 
 
 class _FakeComponent:
@@ -27,6 +28,7 @@ def _load_app(monkeypatch):
     fake_gradio.Dropdown = _FakeComponent
     fake_gradio.Slider = _FakeComponent
     fake_gradio.Number = _FakeComponent
+    fake_gradio.Error = type("Error", (Exception,), {})
 
     def fake_batch(
         model,
@@ -35,6 +37,7 @@ def _load_app(monkeypatch):
         ddim_steps,
         guidance_scale,
         lowpass_seed=None,
+        discretize="uniform",
     ):
         calls.append(
             {
@@ -44,6 +47,7 @@ def _load_app(monkeypatch):
                 "ddim_steps": ddim_steps,
                 "guidance_scale": guidance_scale,
                 "lowpass_seed": lowpass_seed,
+                "discretize": discretize,
             }
         )
         return [np.asarray(chunk).copy() for chunk in chunks]
@@ -147,6 +151,15 @@ def test_process_audio_channel_groups_batches_and_preserves_order(monkeypatch):
     assert output.shape == source.shape
 
 
+def test_crossfade_stays_continuous_when_chunk_levels_differ(monkeypatch):
+    app, _calls, _fake_gradio = _load_app(monkeypatch)
+
+    output = app._crossfade_chunks([np.full(200, 1.0), np.full(200, 0.1)], 100)
+
+    assert output.shape == (300,)
+    assert np.max(np.abs(np.diff(output))) < 0.02
+
+
 def test_chunk_reaching_eof_is_not_followed_by_contained_tail(monkeypatch):
     app, calls, _fake_gradio = _load_app(monkeypatch)
     source = np.ones(470, dtype=np.float32)
@@ -155,7 +168,6 @@ def test_chunk_reaching_eof_is_not_followed_by_contained_tail(monkeypatch):
         object(), source, sr=100, guidance_scale=2.6, ddim_steps=100, batch_size=1
     )
 
-    # chunk=510 samples, so the first chunk already contains the entire input.
     assert [len(call["chunks"][0]) for call in calls] == [470]
     assert output.shape == source.shape
     np.testing.assert_array_equal(output, source)
@@ -163,7 +175,7 @@ def test_chunk_reaching_eof_is_not_followed_by_contained_tail(monkeypatch):
 
 def test_process_chunk_flattens_legacy_batch_axis_and_trims(monkeypatch):
     app, _calls, _fake_gradio = _load_app(monkeypatch)
-    app.super_resolution_batch = lambda *_args: [
+    app.super_resolution_batch = lambda *_args, **_kwargs: [
         np.ones((1, 32), dtype=np.float32)
     ]
 
@@ -206,14 +218,15 @@ def test_inference_uses_canonical_loader_and_preserves_channel_shapes(monkeypatc
 
 
 def test_inference_reuses_model_until_model_name_changes(monkeypatch):
-    app, _calls, _fake_gradio = _load_app(monkeypatch)
+    app, calls, _fake_gradio = _load_app(monkeypatch)
     fake_audiosr = sys.modules["audiosr"]
 
     app.inference("first.wav", "basic", 2.6, 50, 1, 7)
     app.inference("second.wav", "basic", 2.6, 50, 1, 8)
-    app.inference("third.wav", "speech", 2.6, 50, 1, 9)
+    app.inference("third.wav", "speech", 2.6, 20, 1, 9, "trailing")
 
     assert fake_audiosr.build_calls == ["basic", "speech"]
+    assert [call["discretize"] for call in calls] == ["uniform", "uniform", "trailing"]
 
 
 def test_process_audio_channel_uses_distinct_reproducible_batch_seeds(monkeypatch):
@@ -231,3 +244,22 @@ def test_process_audio_channel_uses_distinct_reproducible_batch_seeds(monkeypatc
 
     assert [call["seed"] for call in calls] == [7, 8, 9]
     assert [call["lowpass_seed"] for call in calls] == [7, 7, 7]
+
+
+@pytest.mark.parametrize(
+    "audio_file,seed,sample_count",
+    [(None, 42, 8), ("input.wav", None, 8), ("input.wav", 42, 0)],
+)
+def test_inference_rejects_unusable_input_before_building_a_model(
+    monkeypatch, audio_file, seed, sample_count
+):
+    app, _calls, fake_gradio = _load_app(monkeypatch)
+    app.load_audio = lambda *_args, **_kwargs: (
+        np.ones((1, sample_count), dtype=np.float32),
+        48000,
+    )
+
+    with pytest.raises(fake_gradio.Error):
+        app.inference(audio_file, "basic", 2.6, 50, 1, seed)
+
+    assert sys.modules["audiosr"].build_calls == []

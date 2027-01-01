@@ -1,4 +1,3 @@
-# pytorch_diffusion + derived encoder decoder
 import math
 import torch
 import torch.nn as nn
@@ -28,13 +27,12 @@ def get_timestep_embedding(timesteps, embedding_dim):
     emb = emb.to(device=timesteps.device)
     emb = timesteps.float()[:, None] * emb[None, :]
     emb = torch.cat([torch.sin(emb), torch.cos(emb)], dim=1)
-    if embedding_dim % 2 == 1:  # zero pad
+    if embedding_dim % 2 == 1:
         emb = torch.nn.functional.pad(emb, (0, 1, 0, 0))
     return emb
 
 
 def nonlinearity(x):
-    # swish
     return x * torch.sigmoid(x)
 
 
@@ -81,8 +79,6 @@ class Downsample(nn.Module):
         super().__init__()
         self.with_conv = with_conv
         if self.with_conv:
-            # Do time downsampling here
-            # no asymmetric padding in torch conv, must do it ourselves
             self.conv = torch.nn.Conv2d(
                 in_channels, in_channels, kernel_size=3, stride=2, padding=0
             )
@@ -102,8 +98,6 @@ class DownsampleTimeStride4(nn.Module):
         super().__init__()
         self.with_conv = with_conv
         if self.with_conv:
-            # Do time downsampling here
-            # no asymmetric padding in torch conv, must do it ourselves
             self.conv = torch.nn.Conv2d(
                 in_channels, in_channels, kernel_size=5, stride=(4, 2), padding=1
             )
@@ -211,21 +205,19 @@ class AttnBlock(nn.Module):
         k = self.k(h_)
         v = self.v(h_)
 
-        # compute attention
         b, c, h, w = q.shape
         q = q.reshape(b, c, h * w).contiguous()
-        q = q.permute(0, 2, 1).contiguous()  # b,hw,c
-        k = k.reshape(b, c, h * w).contiguous()  # b,c,hw
-        w_ = torch.bmm(q, k).contiguous()  # b,hw,hw    w[b,i,j]=sum_c q[b,i,c]k[b,c,j]
+        q = q.permute(0, 2, 1).contiguous()
+        k = k.reshape(b, c, h * w).contiguous()
+        w_ = torch.bmm(q, k).contiguous()
         w_ = w_ * (int(c) ** (-0.5))
         w_ = torch.nn.functional.softmax(w_, dim=2)
 
-        # attend to values
         v = v.reshape(b, c, h * w).contiguous()
-        w_ = w_.permute(0, 2, 1).contiguous()  # b,hw,hw (first hw of k, second of q)
+        w_ = w_.permute(0, 2, 1).contiguous()
         h_ = torch.bmm(
             v, w_
-        ).contiguous()  # b, c,hw (hw of q) h_[b,c,j] = sum_i v[b,c,i] w_[b,i,j]
+        ).contiguous()
         h_ = h_.reshape(b, c, h, w).contiguous()
 
         h_ = self.proj_out(h_)
@@ -235,7 +227,6 @@ class AttnBlock(nn.Module):
 
 def make_attn(in_channels, attn_type="vanilla"):
     assert attn_type in ["vanilla", "linear", "none"], f"attn_type {attn_type} unknown"
-    # print(f"making attention of type '{attn_type}' with {in_channels} in_channels")
     if attn_type == "vanilla":
         return AttnBlock(in_channels)
     elif attn_type == "none":
@@ -273,7 +264,6 @@ class Model(nn.Module):
 
         self.use_timestep = use_timestep
         if self.use_timestep:
-            # timestep embedding
             self.temb = nn.Module()
             self.temb.dense = nn.ModuleList(
                 [
@@ -282,7 +272,6 @@ class Model(nn.Module):
                 ]
             )
 
-        # downsampling
         self.conv_in = torch.nn.Conv2d(
             in_channels, self.ch, kernel_size=3, stride=1, padding=1
         )
@@ -315,7 +304,6 @@ class Model(nn.Module):
                 curr_res = curr_res // 2
             self.down.append(down)
 
-        # middle
         self.mid = nn.Module()
         self.mid.block_1 = ResnetBlock(
             in_channels=block_in,
@@ -331,7 +319,6 @@ class Model(nn.Module):
             dropout=dropout,
         )
 
-        # upsampling
         self.up = nn.ModuleList()
         for i_level in reversed(range(self.num_resolutions)):
             block = nn.ModuleList()
@@ -358,21 +345,17 @@ class Model(nn.Module):
             if i_level != 0:
                 up.upsample = Upsample(block_in, resamp_with_conv)
                 curr_res = curr_res * 2
-            self.up.insert(0, up)  # prepend to get consistent order
+            self.up.insert(0, up)
 
-        # end
         self.norm_out = Normalize(block_in)
         self.conv_out = torch.nn.Conv2d(
             block_in, out_ch, kernel_size=3, stride=1, padding=1
         )
 
     def forward(self, x, t=None, context=None):
-        # assert x.shape[2] == x.shape[3] == self.resolution
         if context is not None:
-            # assume aligned context, cat along channel axis
             x = torch.cat((x, context), dim=1)
         if self.use_timestep:
-            # timestep embedding
             assert t is not None
             temb = get_timestep_embedding(t, self.ch)
             temb = self.temb.dense[0](temb)
@@ -381,7 +364,6 @@ class Model(nn.Module):
         else:
             temb = None
 
-        # downsampling
         hs = [self.conv_in(x)]
         for i_level in range(self.num_resolutions):
             for i_block in range(self.num_res_blocks):
@@ -392,13 +374,11 @@ class Model(nn.Module):
             if i_level != self.num_resolutions - 1:
                 hs.append(self.down[i_level].downsample(hs[-1]))
 
-        # middle
         h = hs[-1]
         h = self.mid.block_1(h, temb)
         h = self.mid.attn_1(h)
         h = self.mid.block_2(h, temb)
 
-        # upsampling
         for i_level in reversed(range(self.num_resolutions)):
             for i_block in range(self.num_res_blocks + 1):
                 h = self.up[i_level].block[i_block](
@@ -409,7 +389,6 @@ class Model(nn.Module):
             if i_level != 0:
                 h = self.up[i_level].upsample(h)
 
-        # end
         h = self.norm_out(h)
         h = nonlinearity(h)
         h = self.conv_out(h)
@@ -456,7 +435,6 @@ class Encoder(nn.Module):
                 % str(self.num_resolutions)
             )
 
-        # downsampling
         self.conv_in = torch.nn.Conv2d(
             in_channels, self.ch, kernel_size=3, stride=1, padding=1
         )
@@ -493,7 +471,6 @@ class Encoder(nn.Module):
                 curr_res = curr_res // 2
             self.down.append(down)
 
-        # middle
         self.mid = nn.Module()
         self.mid.block_1 = ResnetBlock(
             in_channels=block_in,
@@ -509,7 +486,6 @@ class Encoder(nn.Module):
             dropout=dropout,
         )
 
-        # end
         self.norm_out = Normalize(block_in)
         self.conv_out = torch.nn.Conv2d(
             block_in,
@@ -520,26 +496,20 @@ class Encoder(nn.Module):
         )
 
     def forward(self, x):
-        # timestep embedding
         temb = None
-        # downsampling
-        hs = [self.conv_in(x)]
+        h = self.conv_in(x)
         for i_level in range(self.num_resolutions):
             for i_block in range(self.num_res_blocks):
-                h = self.down[i_level].block[i_block](hs[-1], temb)
+                h = self.down[i_level].block[i_block](h, temb)
                 if len(self.down[i_level].attn) > 0:
                     h = self.down[i_level].attn[i_block](h)
-                hs.append(h)
             if i_level != self.num_resolutions - 1:
-                hs.append(self.down[i_level].downsample(hs[-1]))
+                h = self.down[i_level].downsample(h)
 
-        # middle
-        h = hs[-1]
         h = self.mid.block_1(h, temb)
         h = self.mid.attn_1(h)
         h = self.mid.block_2(h, temb)
 
-        # end
         h = self.norm_out(h)
         h = nonlinearity(h)
         h = self.conv_out(h)
@@ -586,23 +556,15 @@ class Decoder(nn.Module):
                 % str(self.num_resolutions)
             )
 
-        # compute in_ch_mult, block_in and curr_res at lowest res
         (1,) + tuple(ch_mult)
         block_in = ch * ch_mult[self.num_resolutions - 1]
         curr_res = resolution // 2 ** (self.num_resolutions - 1)
         self.z_shape = (1, z_channels, curr_res, curr_res)
-        # print(
-        #     "Working with z of shape {} = {} dimensions.".format(
-        #         self.z_shape, np.prod(self.z_shape)
-        #     )
-        # )
 
-        # z to block_in
         self.conv_in = torch.nn.Conv2d(
             z_channels, block_in, kernel_size=3, stride=1, padding=1
         )
 
-        # middle
         self.mid = nn.Module()
         self.mid.block_1 = ResnetBlock(
             in_channels=block_in,
@@ -618,7 +580,6 @@ class Decoder(nn.Module):
             dropout=dropout,
         )
 
-        # upsampling
         self.up = nn.ModuleList()
         for i_level in reversed(range(self.num_resolutions)):
             block = nn.ModuleList()
@@ -645,30 +606,24 @@ class Decoder(nn.Module):
                 else:
                     up.upsample = Upsample(block_in, resamp_with_conv)
                 curr_res = curr_res * 2
-            self.up.insert(0, up)  # prepend to get consistent order
+            self.up.insert(0, up)
 
-        # end
         self.norm_out = Normalize(block_in)
         self.conv_out = torch.nn.Conv2d(
             block_in, out_ch, kernel_size=3, stride=1, padding=1
         )
 
     def forward(self, z):
-        # assert z.shape[1:] == self.z_shape[1:]
         self.last_z_shape = z.shape
 
-        # timestep embedding
         temb = None
 
-        # z to block_in
         h = self.conv_in(z)
 
-        # middle
         h = self.mid.block_1(h, temb)
         h = self.mid.attn_1(h)
         h = self.mid.block_2(h, temb)
 
-        # upsampling
         for i_level in reversed(range(self.num_resolutions)):
             for i_block in range(self.num_res_blocks + 1):
                 h = self.up[i_level].block[i_block](h, temb)
@@ -677,7 +632,6 @@ class Decoder(nn.Module):
             if i_level != 0:
                 h = self.up[i_level].upsample(h)
 
-        # end
         if self.give_pre_end:
             return h
 
@@ -717,7 +671,6 @@ class SimpleDecoder(nn.Module):
                 Upsample(in_channels, with_conv=True),
             ]
         )
-        # end
         self.norm_out = Normalize(in_channels)
         self.conv_out = torch.nn.Conv2d(
             in_channels, out_channels, kernel_size=3, stride=1, padding=1
@@ -748,7 +701,6 @@ class UpsampleDecoder(nn.Module):
         dropout=0.0,
     ):
         super().__init__()
-        # upsampling
         self.temb_ch = 0
         self.num_resolutions = len(ch_mult)
         self.num_res_blocks = num_res_blocks
@@ -774,14 +726,12 @@ class UpsampleDecoder(nn.Module):
                 self.upsample_blocks.append(Upsample(block_in, True))
                 curr_res = curr_res * 2
 
-        # end
         self.norm_out = Normalize(block_in)
         self.conv_out = torch.nn.Conv2d(
             block_in, out_channels, kernel_size=3, stride=1, padding=1
         )
 
     def forward(self, x):
-        # upsampling
         h = x
         for k, i_level in enumerate(range(self.num_resolutions)):
             for i_block in range(self.num_res_blocks + 1):
@@ -797,7 +747,6 @@ class UpsampleDecoder(nn.Module):
 class LatentRescaler(nn.Module):
     def __init__(self, factor, in_channels, mid_channels, out_channels, depth=2):
         super().__init__()
-        # residual block, interpolate, residual block
         self.factor = factor
         self.conv_in = nn.Conv2d(
             in_channels, mid_channels, kernel_size=3, stride=1, padding=1
@@ -980,7 +929,6 @@ class Resize(nn.Module):
             )
             raise NotImplementedError()
             assert in_channels is not None
-            # no asymmetric padding in torch conv, must do it ourselves
             self.conv = torch.nn.Conv2d(
                 in_channels, in_channels, kernel_size=4, stride=2, padding=1
             )
@@ -1046,7 +994,6 @@ class FirstStagePostProcessor(nn.Module):
     def instantiate_pretrained(self, config):
         model = instantiate_from_config(config)
         self.pretrained_model = model.eval()
-        # self.pretrained_model.train = False
         for param in self.pretrained_model.parameters():
             param.requires_grad = False
 

@@ -17,6 +17,10 @@ memory消費を避ける一方、最初の実モデル構築時にはAudioSR che
 対応Pythonを3.14へ統一し、通常環境のLibrosaは1系を使う。旧Python向けの環境マーカーを
 持たず、`requirements.txt`と`setup.py`の直接依存を同じ単一範囲に保つ。
 
+NumPyは`<2.6`に制限する。Librosaが使うNumbaの正式版はNumPy 2.6未満だけを許し、上限がないと
+NumPyの上限を宣言しないNumbaの古いbeta版が選ばれて、Librosaの読込が失敗する。Numbaの正式版が
+新しいNumPyに対応したときに上限を見直す。
+
 ## accelerator wheelと通常依存を分離する
 
 PyTorch系はOS・accelerator別の公式wheelを先に導入し、通常の依存には固定CUDA indexを

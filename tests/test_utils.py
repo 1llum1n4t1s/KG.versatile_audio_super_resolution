@@ -1,3 +1,5 @@
+import io
+import sys
 import os
 import random
 
@@ -194,6 +196,41 @@ def test_save_wave_writes_each_stereo_batch_without_retrimming(tmp_path, wavefor
         assert info.frames == 600
 
 
+@pytest.mark.parametrize(
+    "samples,expected",
+    [
+        ([0.0, 2.0, -1.0, 0.5], [0.0, 1.0, -0.5, 0.25]),
+        ([0.5, np.inf, -np.inf, np.nan], [0.5, 1.0, -1.0, 0.0]),
+    ],
+)
+def test_save_wave_fits_out_of_range_samples_without_clipping(
+    tmp_path, samples, expected
+):
+    waveform = np.array([[samples]], dtype=np.float32)
+
+    utils.save_wave(waveform, inputpath=None, savepath=tmp_path, name="loud")
+
+    saved, _rate = sf.read(tmp_path / "loud.wav")
+    np.testing.assert_allclose(saved, expected, atol=1e-3)
+
+
+def test_save_wave_saves_every_item_when_the_console_cannot_show_the_name(
+    monkeypatch, tmp_path
+):
+    console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", console)
+
+    utils.save_wave(np.zeros((2, 1, 8)), None, tmp_path, name="\u97f3")
+
+    assert len(list(tmp_path.glob("*.wav"))) == 2
+
+
+def test_save_wave_shortens_names_that_are_not_valid_unicode(tmp_path):
+    utils.save_wave(np.zeros((1, 1, 8)), None, tmp_path, name="\udcff" * 300)
+
+    assert len(list(tmp_path.glob("*.wav"))) == 1
+
+
 def test_save_wave_preserves_resampled_sample_count(tmp_path):
     input_path = tmp_path / "input.wav"
     sf.write(input_path, np.zeros(44_101, dtype=np.float32), 44_100)
@@ -229,3 +266,22 @@ def test_save_wave_shortens_long_names_deterministically(tmp_path):
     assert len(output_names[0]) <= 255
     assert output_names[0].endswith(".wav")
     assert not output_names[0].endswith(".wav.wav")
+
+
+@pytest.mark.parametrize(
+    "platform,character_count,is_shortened",
+    [("nt", 251, False), ("nt", 252, True), ("posix", 83, False), ("posix", 84, True)],
+)
+def test_save_wave_applies_the_platform_filename_limit(
+    monkeypatch, tmp_path, platform, character_count, is_shortened
+):
+    written = []
+    monkeypatch.setattr(
+        utils.sf, "write", lambda path, *_args, **_kwargs: written.append(path)
+    )
+    monkeypatch.setattr(utils, "_is_windows", lambda: platform == "nt")
+    name = "音" * character_count
+
+    utils.save_wave(np.zeros(1, dtype=np.float32), "input.wav", str(tmp_path), name=name)
+
+    assert (not written[0].endswith(f"{name}.wav")) is is_shortened

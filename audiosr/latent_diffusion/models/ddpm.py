@@ -1,4 +1,3 @@
-from multiprocessing.sharedctypes import Value
 import os
 import torch
 import torch.nn as nn
@@ -31,21 +30,16 @@ from audiosr.latent_diffusion.models.dpm_solver import DPMSolverSampler
 from audiosr.sampling import (
     DEFAULT_DISCRETIZATION,
     DEFAULT_SAMPLER,
-    SUPPORTED_SAMPLERS,
     normalize_ddim_eta,
     normalize_discretize,
     normalize_sampler,
 )
 import soundfile as sf
-import os
 
 from audiosr.checkpoint import load_checkpoint
 
 __conditioning_keys__ = {"concat": "c_concat", "crossattn": "c_crossattn", "adm": "y"}
 
-# Analysis parameters for the band-replacement stage. They match the librosa
-# defaults the stage was built against, so the crossover lands on the same
-# frequency bins as before.
 _BAND_REPLACE_N_FFT = 2048
 _BAND_REPLACE_HOP = _BAND_REPLACE_N_FFT // 4
 _BAND_REPLACE_ENERGY_PERCENTILE = 0.985
@@ -63,7 +57,6 @@ def uniform_on_device(r1, r2, shape, device):
 
 
 class DDPM(nn.Module):
-    # classic DDPM with Gaussian diffusion, in image space
     def __init__(
         self,
         unet_config,
@@ -87,10 +80,10 @@ class DDPM(nn.Module):
         cosine_s=8e-3,
         given_betas=None,
         original_elbo_weight=0.0,
-        v_posterior=0.0,  # weight for choosing posterior variance as sigma = (1-v) * beta_tilde + v * beta
+        v_posterior=0.0,
         l_simple_weight=1.0,
         conditioning_key=None,
-        parameterization="eps",  # all assuming fixed variance schedules
+        parameterization="eps",
         scheduler_config=None,
         use_positional_encodings=False,
         learn_logvar=False,
@@ -107,9 +100,6 @@ class DDPM(nn.Module):
         self.parameterization = parameterization
         self.state = None
         self.device = device
-        # print(
-        #     f"{self.__class__.__name__}: Running in {self.parameterization}-prediction mode"
-        # )
         assert sampling_rate is not None
         self.validation_folder_name = "temp_name"
         self.clip_denoised = clip_denoised
@@ -129,7 +119,6 @@ class DDPM(nn.Module):
         self.use_ema = use_ema
         if self.use_ema:
             self.model_ema = LitEma(self.model)
-            # print(f"Keeping EMAs of {len(list(self.model_ema.buffers()))}.")
 
         self.use_scheduler = scheduler_config is not None
         if self.use_scheduler:
@@ -170,7 +159,6 @@ class DDPM(nn.Module):
         self.logger_version = None
 
         self.label_indices_total = None
-        # To avoid the system cannot find metric value for checkpoint
         self.metrics_buffer = {
             "val/kullback_leibler_divergence_sigmoid": 15.0,
             "val/kullback_leibler_divergence_softmax": 10.0,
@@ -233,7 +221,6 @@ class DDPM(nn.Module):
         self.register_buffer("alphas_cumprod", to_torch(alphas_cumprod))
         self.register_buffer("alphas_cumprod_prev", to_torch(alphas_cumprod_prev))
 
-        # calculations for diffusion q(x_t | x_{t-1}) and others
         epsilon = 1e-10
         self.register_buffer("sqrt_alphas_cumprod", to_torch(np.sqrt(alphas_cumprod)))
         self.register_buffer(
@@ -249,13 +236,10 @@ class DDPM(nn.Module):
             "sqrt_recipm1_alphas_cumprod", to_torch(np.sqrt(1.0 / (alphas_cumprod + epsilon) - 1))
         )
 
-        # calculations for posterior q(x_{t-1} | x_t, x_0)
         posterior_variance = (1 - self.v_posterior) * betas * (
             1.0 - alphas_cumprod_prev
         ) / (1.0 - alphas_cumprod) + self.v_posterior * betas
-        # above: equal to 1. / (1. / (1. - alpha_cumprod_tm1) + alpha_t / beta_t)
         self.register_buffer("posterior_variance", to_torch(posterior_variance))
-        # below: log calculation clipped because the posterior variance is 0 at the beginning of the diffusion chain
         self.register_buffer(
             "posterior_log_variance_clipped",
             to_torch(np.log(np.maximum(posterior_variance, 1e-20))),
@@ -296,7 +280,6 @@ class DDPM(nn.Module):
             )
         else:
             raise NotImplementedError("mu not supported")
-        # TODO how to choose this term
         lvlb_weights[0] = lvlb_weights[1]
         self.register_buffer("lvlb_weights", lvlb_weights, persistent=False)
         assert not torch.isnan(self.lvlb_weights).all()
@@ -306,15 +289,11 @@ class DDPM(nn.Module):
         if self.use_ema:
             self.model_ema.store(self.model.parameters())
             self.model_ema.copy_to(self.model)
-            # if context is not None:
-            #     print(f"{context}: Switched to EMA weights")
         try:
             yield None
         finally:
             if self.use_ema:
                 self.model_ema.restore(self.model.parameters())
-                # if context is not None:
-                #     print(f"{context}: Restored training weights")
 
     def init_from_ckpt(self, path, ignore_keys=list(), only_model=False):
         sd = load_checkpoint(path, map_location="cpu")
@@ -392,7 +371,6 @@ class DDPM(nn.Module):
             x=x, t=t, clip_denoised=clip_denoised
         )
         noise = noise_like(x.shape, device, repeat_noise)
-        # no noise when t == 0
         nonzero_mask = (
             (1 - (t == 0).float()).reshape(b, *((1,) * (len(x.shape) - 1))).contiguous()
         )
@@ -454,8 +432,6 @@ class DDPM(nn.Module):
         return loss
 
     def predict_start_from_z_and_v(self, x_t, t, v):
-        # self.register_buffer('sqrt_alphas_cumprod', to_torch(np.sqrt(alphas_cumprod)))
-        # self.register_buffer('sqrt_one_minus_alphas_cumprod', to_torch(np.sqrt(1. - alphas_cumprod)))
         return (
             extract_into_tensor(self.sqrt_alphas_cumprod, t, x_t.shape) * x_t
             - extract_into_tensor(self.sqrt_one_minus_alphas_cumprod, t, x_t.shape) * v
@@ -475,45 +451,24 @@ class DDPM(nn.Module):
         )
 
     def forward(self, x, *args, **kwargs):
-        # b, c, h, w, device, img_size, = *x.shape, x.device, self.image_size
-        # assert h == img_size and w == img_size, f'height and width of image must be {img_size}'
         t = torch.randint(
             0, self.num_timesteps, (x.shape[0],), device=self.device
         ).long()
         return self.p_losses(x, t, *args, **kwargs)
 
     def get_input(self, batch, k):
-        # fbank, log_magnitudes_stft, label_indices, fname, waveform, clip_label, text = batch
-        # fbank, stft, label_indices, fname, waveform, text = batch
         waveform, stft, fbank = (
             batch["waveform"],
             batch["stft"],
             batch["log_mel_spec"],
         )
-        # for i in range(fbank.size(0)):
-        #     fb = fbank[i].numpy()
-        #     seg_lb = seg_label[i].numpy()
-        #     logits = np.mean(seg_lb, axis=0)
-        #     index = np.argsort(logits)[::-1][:5]
-        #     plt.imshow(seg_lb[:,index], aspect="auto")
-        #     plt.title(index)
-        #     plt.savefig("%s_label.png" % i)
-        #     plt.close()
-        #     plt.imshow(fb, aspect="auto")
-        #     plt.savefig("%s_fb.png" % i)
-        #     plt.close()
         ret = {}
 
         ret["fbank"] = (
             fbank.unsqueeze(1).to(memory_format=torch.contiguous_format).float()
         )
         ret["stft"] = stft.to(memory_format=torch.contiguous_format).float()
-        # ret["clip_label"] = clip_label.to(memory
-        # _format=torch.contiguous_format).float()
         ret["waveform"] = waveform.to(memory_format=torch.contiguous_format).float()
-        # ret["phoneme_idx"] = phoneme_idx.to(memory_format=torch.contiguous_format).long()
-        # ret["text"] = list(text)
-        # ret["fname"] = fname
 
         for key in batch.keys():
             if key not in ret.keys():
@@ -537,7 +492,6 @@ class DDPM(nn.Module):
         x = x.to(self.device)[:N]
         log["inputs"] = x
 
-        # get diffusion row
         diffusion_row = list()
         x_start = x[:n_row]
 
@@ -552,7 +506,6 @@ class DDPM(nn.Module):
         log["diffusion_row"] = self._get_rows_from_list(diffusion_row)
 
         if sample:
-            # get denoise row
             with self.ema_scope("Plotting"):
                 samples, denoise_row = self.sample(
                     batch_size=N, return_intermediates=True
@@ -639,12 +592,6 @@ class LatentDiffusion(DDPM):
         self.evaluation_params = evaluation_params
         assert self.num_timesteps_cond <= kwargs["timesteps"]
 
-        # for backwards compatibility after implementation of DiffusionWrapper
-        # if conditioning_key is None:
-        #     conditioning_key = "concat" if concat_mode else "crossattn"
-        # if cond_stage_config == "__is_unconditional__":
-        #     conditioning_key = None
-
         conditioning_key = list(cond_stage_config.keys())
 
         self.conditioning_key = conditioning_key
@@ -654,10 +601,6 @@ class LatentDiffusion(DDPM):
         super().__init__(conditioning_key=conditioning_key, *args, **kwargs)
 
         self.optimize_ddpm_parameter = optimize_ddpm_parameter
-        # if(not optimize_ddpm_parameter):
-        #     print("Warning: Close the optimization of the latent diffusion model")
-        #     for p in self.model.parameters():
-        #         p.requires_grad=False
 
         self.concat_mode = concat_mode
         self.cond_stage_key = cond_stage_key
@@ -692,25 +635,13 @@ class LatentDiffusion(DDPM):
         for each in self.cond_stage_models:
             params = params + list(
                 each.parameters()
-            )  # Add the parameter from the conditional stage
+            )
 
         if self.learn_logvar:
             print("Diffusion model optimizing logvar")
             params.append(self.logvar)
         opt = torch.optim.AdamW(params, lr=lr)
-        # if self.use_scheduler:
-        #     assert "target" in self.scheduler_config
-        #     scheduler = instantiate_from_config(self.scheduler_config)
 
-        #     print("Setting up LambdaLR scheduler...")
-        #     scheduler = [
-        #         {
-        #             "scheduler": LambdaLR(opt, lr_lambda=scheduler.schedule),
-        #             "interval": "step",
-        #             "frequency": 1,
-        #         }
-        #     ]
-        #     return [opt], scheduler
         return opt
 
     def make_cond_schedule(
@@ -728,7 +659,6 @@ class LatentDiffusion(DDPM):
 
     @torch.no_grad()
     def on_train_batch_start(self, batch, batch_idx):
-        # only for very first batch
         if (
             self.scale_factor == 1
             and self.scale_by_std
@@ -737,8 +667,6 @@ class LatentDiffusion(DDPM):
             and batch_idx == 0
             and not self.restarted_from_ckpt
         ):
-            # assert self.scale_factor == 1., 'rather not use custom rescaling and std-rescaling simultaneously'
-            # set rescale weight to 1./std of encodings
             print("### USING STD-RESCALING ###")
             x = super().get_input(batch, self.first_stage_key)
             x = x.to(self.device)
@@ -789,9 +717,6 @@ class LatentDiffusion(DDPM):
                 config[cond_model_key]["params"]["device"] = self.device
             model_config = config[cond_model_key]
             if cond_model_key in self.share_first_stage_cond:
-                # The checkpoint stores this stage's VAE weights and the first
-                # stage's as the same tensors, so the first stage module serves
-                # both and the second copy is never built.
                 params = dict(model_config.get("params", {}))
                 params.pop("first_stage_config", None)
                 params["shared_vae"] = self.first_stage_model
@@ -819,13 +744,11 @@ class LatentDiffusion(DDPM):
     def get_learned_conditioning(self, c, key, unconditional_cfg):
         assert key in self.cond_stage_model_metadata.keys()
 
-        # Classifier-free guidance
         if not unconditional_cfg:
             c = self.cond_stage_models[
                 self.cond_stage_model_metadata[key]["model_idx"]
             ](c)
         else:
-            # when the cond_stage_key is "all", pick one random element out
             if isinstance(c, dict):
                 c = c[list(c.keys())[0]]
 
@@ -881,20 +804,6 @@ class LatentDiffusion(DDPM):
                 if cond_model_key in cond_dict.keys():
                     continue
 
-                # if not self.training:
-                #     if isinstance(
-                #         self.cond_stage_models[
-                #             self.cond_stage_model_metadata[cond_model_key]["model_idx"]
-                #         ],
-                #         CLAPAudioEmbeddingClassifierFreev2,
-                #     ):
-                #         print(
-                #             "Warning: CLAP model normally should use text for evaluation"
-                #         )
-
-                # The original data for conditioning
-                # If cond_model_key is "all", that means the conditional model need all the information from a batch
-
                 if cond_stage_key != "all":
                     xc = super().get_input(batch, cond_stage_key)
                     if type(xc) == torch.Tensor:
@@ -902,24 +811,15 @@ class LatentDiffusion(DDPM):
                 else:
                     xc = batch
 
-                # if cond_stage_key is "all", xc will be a dictionary containing all keys
-                # Otherwise xc will be an entry of the dictionary
                 c = self.get_learned_conditioning(
                     xc, key=cond_model_key, unconditional_cfg=unconditional_cfg
                 )
 
-                # cond_dict will be used to condition the diffusion model
-                # If one conditional model return multiple conditioning signal
                 if isinstance(c, dict):
                     for k in c.keys():
                         cond_dict[k] = c[k]
                 else:
                     cond_dict[cond_model_key] = c
-
-        # If the key is accidently added to the dictionary and not in the condition list, remove the condition
-        # for k in list(cond_dict.keys()):
-        #     if(k not in self.cond_stage_model_metadata.keys()):
-        #         del cond_dict[k]
 
         out = [z, cond_dict]
 
@@ -936,7 +836,6 @@ class LatentDiffusion(DDPM):
         if not self.conditional_dry_run_finished:
             self.conditional_dry_run_finished = True
 
-        # Output is a dictionary, where the value could only be tensor or tuple
         return out
 
     def decode_first_stage(self, z):
@@ -948,12 +847,9 @@ class LatentDiffusion(DDPM):
     def mel_spectrogram_to_waveform(
         self, mel, savepath=".", bs=None, name="outwav", save=True
     ):
-        # Mel: [bs, 1, t-steps, fbins]
         if len(mel.size()) == 4:
             mel = mel.squeeze(1)
         mel = mel.permute(0, 2, 1)
-        # The waveform stays a tensor so band replacement can run on the same
-        # device instead of round-tripping every item through NumPy.
         waveform = self.first_stage_model.vocoder(mel).detach()
         if save:
             self.save_waveform(waveform.cpu().numpy(), savepath, name)
@@ -964,7 +860,6 @@ class LatentDiffusion(DDPM):
             return self.first_stage_model.encode(x)
 
     def extract_possible_loss_in_cond_dict(self, cond_dict):
-        # This function enable the conditional module to return loss function that can optimize them
 
         assert isinstance(cond_dict, dict)
         losses = {}
@@ -982,8 +877,6 @@ class LatentDiffusion(DDPM):
             if key in self.cond_stage_model_metadata.keys():
                 new_cond_dict[key] = cond_dict[key]
 
-        # All the conditional key in the metadata should be used
-
         for key in self.cond_stage_model_metadata.keys():
             assert key in new_cond_dict.keys(), "%s, %s" % (
                 key,
@@ -994,10 +887,9 @@ class LatentDiffusion(DDPM):
 
     def shared_step(self, batch, **kwargs):
         if self.training:
-            # Classifier-free guidance
             unconditional_prob_cfg = self.unconditional_prob_cfg
         else:
-            unconditional_prob_cfg = 0.0  # TODO possible bug here
+            unconditional_prob_cfg = 0.0
 
         x, c = self.get_input(
             batch, self.first_stage_key, unconditional_prob_cfg=unconditional_prob_cfg
@@ -1021,15 +913,6 @@ class LatentDiffusion(DDPM):
                 else:
                     loss = loss + additional_loss_for_cond_modules[k]
 
-        # for k,v in additional_loss_for_cond_modules.items():
-        #     self.log(
-        #         "cond_stage/"+k,
-        #         float(v),
-        #         prog_bar=True,
-        #         logger=True,
-        #         on_step=True,
-        #         on_epoch=True,
-        #     )
         if self.training:
             assert loss is not None
 
@@ -1040,14 +923,10 @@ class LatentDiffusion(DDPM):
             0, self.num_timesteps, (x.shape[0],), device=self.device
         ).long()
 
-        # assert c is not None
-        # c = self.get_learned_conditioning(c)
-
         loss, loss_dict = self.p_losses(x, c, t, *args, **kwargs)
         return loss, loss_dict
 
     def reorder_cond_dict(self, cond_dict):
-        # To make sure the order is correct
         new_cond_dict = {}
         for key in self.conditioning_key:
             new_cond_dict[key] = cond_dict[key]
@@ -1079,13 +958,11 @@ class LatentDiffusion(DDPM):
             target = self.get_v(x_start, noise, t)
         else:
             raise NotImplementedError()
-        # print(model_output.size(), target.size())
         loss_simple = self.get_loss(model_output, target, mean=False).mean([1, 2, 3])
         loss_dict.update({f"{prefix}/loss_simple": loss_simple.mean()})
 
         logvar_t = self.logvar[t].to(self.device)
         loss = loss_simple / torch.exp(logvar_t) + logvar_t
-        # loss = loss_simple / torch.exp(self.logvar) + self.logvar
         if self.learn_logvar:
             loss_dict.update({f"{prefix}/loss_gamma": loss.mean()})
             loss_dict.update({"logvar": self.logvar.data.mean()})
@@ -1184,15 +1061,10 @@ class LatentDiffusion(DDPM):
         noise = noise_like(x.shape, device, repeat_noise) * temperature
         if noise_dropout > 0.0:
             noise = torch.nn.functional.dropout(noise, p=noise_dropout)
-        # no noise when t == 0
         nonzero_mask = (
             (1 - (t == 0).float()).reshape(b, *((1,) * (len(x.shape) - 1))).contiguous()
         )
 
-        # if return_codebook_ids:
-        #     return model_mean + nonzero_mask * (
-        #         0.5 * model_log_variance
-        #     ).exp() * noise, logits.argmax(dim=1)
         if return_x0:
             return (
                 model_mean + nonzero_mask * (0.5 * model_log_variance).exp() * noise,
@@ -1335,7 +1207,7 @@ class LatentDiffusion(DDPM):
 
         if mask is not None:
             assert x0 is not None
-            assert x0.shape[2:3] == mask.shape[2:3]  # spatial size has to match
+            assert x0.shape[2:3] == mask.shape[2:3]
 
         for i in iterator:
             ts = torch.full((b,), i, device=device, dtype=torch.long)
@@ -1433,7 +1305,7 @@ class LatentDiffusion(DDPM):
             todo_waveform = waveform[i, 0]
             todo_waveform = (
                 todo_waveform / np.max(np.abs(todo_waveform))
-            ) * 0.8  # Normalize the energy of the generation output
+            ) * 0.8
             sf.write(path, todo_waveform, samplerate=self.sampling_rate)
 
     @torch.no_grad()
@@ -1471,16 +1343,10 @@ class LatentDiffusion(DDPM):
         discretize = normalize_discretize(discretize)
 
         if sampler_name == "ddpm":
-            samples, _ = self.sample(
-                cond=cond,
-                batch_size=batch_size,
-                return_intermediates=True,
-                unconditional_guidance_scale=unconditional_guidance_scale,
-                mask=mask,
-                unconditional_conditioning=unconditional_conditioning,
-                **kwargs,
-            )
-            return samples, None
+            sampler_name = "ddim"
+            ddim_steps = self.num_timesteps
+            ddim_eta = 1.0
+            discretize = "trailing"
 
         if ddim_steps is None:
             raise ValueError(f"the {sampler_name!r} sampler requires ddim_steps")
@@ -1544,18 +1410,13 @@ class LatentDiffusion(DDPM):
         discretize=DEFAULT_DISCRETIZATION,
         **kwargs,
     ):
-        # Batch: audio, text, fnames
         assert x_T is None
 
-        # The target spectrogram's own latent is never used during generation:
-        # sampling starts from noise and only the conditioning latent enters the
-        # network. Skipping that encoder pass removes one full first-stage
-        # forward per call.
         _z, c = self.get_input(
             batch,
             self.first_stage_key,
             return_first_stage_encode=False,
-            unconditional_prob_cfg=0.0,  # Do not output unconditional information in the c
+            unconditional_prob_cfg=0.0,
         )
 
         c = self.filter_useful_cond_dict(c)
@@ -1563,8 +1424,6 @@ class LatentDiffusion(DDPM):
         latent_reference = self._conditioning_latent_reference(c)
         self.latent_t_size = latent_reference.size(-2)
 
-        # Generate multiple samples at a time and filter out the best
-        # The condition to the diffusion wrapper can have many format
         batch_size = latent_reference.size(0) * n_gen
         if n_gen > 1:
             for cond_key in c.keys():
@@ -1656,7 +1515,7 @@ class LatentDiffusion(DDPM):
             return_complex=True,
         )
 
-    def postprocessing(self, out_batch, x_batch):  # x is target
+    def postprocessing(self, out_batch, x_batch):
         """Replace the generated low band with the source band, level matched.
 
         The whole batch is transformed at once on the device that produced the
@@ -1682,10 +1541,6 @@ class LatentDiffusion(DDPM):
                 f"{source.size(0)} and {generated.size(0)}"
             )
 
-        # The vocoder's transposed convolutions overshoot the conditioning length
-        # by a fraction of one hop, so the source is aligned to the generated
-        # length before analysis. Padding with zeros matches what the centred
-        # transform already appends past the end of the signal.
         length = generated.size(-1)
         if source.size(-1) < length:
             source = F.pad(source, (0, length - source.size(-1)))
@@ -1702,8 +1557,6 @@ class LatentDiffusion(DDPM):
         cutoff = self._cutoff_index(energy).reshape(-1, 1)
 
         bins = torch.arange(stft_source.size(-2), device=generated.device).reshape(1, -1)
-        # The crossover bin itself is the level reference, as it is the lowest
-        # bin the model still generates in full.
         reference = (bins == cutoff).unsqueeze(-1)
         source_level = (magnitude_source * reference).sum(dim=(-2, -1))
         generated_level = (stft_generated.abs() * reference).sum(dim=(-2, -1))
@@ -1733,7 +1586,7 @@ class DiffusionWrapper(nn.Module):
         super().__init__()
         self.diffusion_model = instantiate_from_config(diff_model_config)
         self.scale_factor = (
-            None  # This factor is set in LatentDiffusion for scaling of VAE latent
+            None
         )
         self.conditioning_key = conditioning_key
 
@@ -1748,7 +1601,7 @@ class DiffusionWrapper(nn.Module):
             ):
                 continue
             else:
-                raise Value("The conditioning key %s is illegal" % key)
+                raise ValueError("The conditioning key %s is illegal" % key)
 
         self.being_verbosed_once = False
 
@@ -1756,7 +1609,6 @@ class DiffusionWrapper(nn.Module):
         x = x.contiguous()
         t = t.contiguous()
 
-        # x with condition (or maybe not)
         xc = x
 
         y = None
@@ -1777,13 +1629,12 @@ class DiffusionWrapper(nn.Module):
                 else:
                     y = torch.cat([y, cond_dict[key].squeeze(1)], dim=-1)
             elif "crossattn" in key:
-                # assert context is None, "You can only have one context matrix, got %s" % (cond_dict.keys())
                 if isinstance(cond_dict[key], dict):
                     for k in cond_dict[key].keys():
                         if "crossattn" in k:
                             context, attn_mask = cond_dict[key][
                                 k
-                            ]  # crossattn_audiomae_pooled: torch.Size([12, 128, 768])
+                            ]
                 else:
                     assert len(cond_dict[key]) == 2, (
                         "The context condition for %s you returned should have two element, one context one mask"
@@ -1791,13 +1642,12 @@ class DiffusionWrapper(nn.Module):
                     )
                     context, attn_mask = cond_dict[key]
 
-                # The input to the UNet model is a list of context matrix
                 context_list.append(context)
                 attn_mask_list.append(attn_mask)
 
             elif (
                 "noncond" in key
-            ):  # If you use loss function in the conditional module, include the keyword "noncond" in the return dictionary
+            ):
                 continue
             else:
                 raise NotImplementedError()
@@ -1806,16 +1656,3 @@ class DiffusionWrapper(nn.Module):
             xc, t, context_list=context_list, y=y, context_attn_mask_list=attn_mask_list
         )
         return out
-
-
-if __name__ == "__main__":
-    import yaml
-
-    model_config = "/mnt/fast/nobackup/users/hl01486/projects/general_audio_generation/stable-diffusion/models/ldm/text2img256/config.yaml"
-    model_config = yaml.load(open(model_config, "r"), Loader=yaml.FullLoader)
-
-    latent_diffusion = LatentDiffusion(**model_config["model"]["params"])
-
-    import ipdb
-
-    ipdb.set_trace()

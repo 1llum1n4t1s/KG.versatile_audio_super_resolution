@@ -13,8 +13,12 @@
    使わないため、first stage encodeは実行しない。
 6. 生成波形の低域を入力の低域へ置換する。batch全体を1回のSTFT/ISTFTで処理し、波形を保持している
    deviceの上で完結させる。
-7. 生成波形を入力チャンネルごとの元sample数へtrim/padし、`[1, channels, samples]`へ束ねる。
-8. `save_wave`が生成済みの正確なsample数を変えず、SoundFileで48 kHz WAVを保存する。
+7. 生成波形を入力チャンネルごとの元sample数へtrim/padし、入力のpeakへ揃え、`[1, channels, samples]`へ束ねる。
+8. `save_wave`が生成済みの正確なsample数を変えず、SoundFileで48 kHz WAVを保存する。peakが1を超える
+   結果は全チャンネル共通のgainで縮小する。`super_resolution`と`super_resolution_long_audio`の戻り値は
+   入力と同じ音量のfloatのままにし、較正や
+   高レート復元が入力と同じ基準で比較できるよう、縮小は保存時の1か所だけで行う。
+   `super_resolution_batch`はpeak約0.5の正規化波形を返し、音量は呼び出し側が戻す。
 
 ## 長尺・batch・UIの流れ
 
@@ -62,7 +66,7 @@ chunkごとの再抽選を避けることで通過帯域やrippleの差がoverla
 
 modelは48 kHz固定で、24 kHzより上を生成する能力を持たない。96 kHz入力は入口で48 kHzへ落とされ、
 出力も48 kHzになるため、hi-res素材を渡すと**形式そのものが失われる**。`restore_high_rate`は
-48 kHzの復元結果を元のrateへ戻し、24 kHz超には元音源の中身をSTFT上で差し戻す。低域で既に
+48 kHzの復元結果を元のrateへ戻し、元のsample数へ揃え、24 kHz超には元音源の中身をSTFT上で差し戻す。低域で既に
 行っている置換を上端へ適用しただけで、生成は一切行わない。
 
 実測では、96 kHz/24bitのCC0ピアノ録音でも24 kHz超は-91 dBのフラットなノイズフロアだけで、

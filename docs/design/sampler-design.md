@@ -15,9 +15,14 @@ PLMSは削除した。公開pipeline、CLI、Gradioのどこからも到達で�
 評価回数も終端SNRも`ddim`と一致し、違いは更新式だけになる。1次に落とすと`ddim_eta=0.0`の
 DDIMと代数的に一致するため、実checkpointなしでも数値でsampler実装を検証できる。
 
+`ddpm`は指定step数を使わず、`ddim`の更新式を全1000 step・`ddim_eta=1.0`・`trailing`で辿る。この条件の
+DDIMはt=0の最終更新を除いて学習scheduleのancestral samplingと一致し、終端は`ddim`と同じ扱いになる。
+v予測とCFGの分岐を別に持たない。
+
 ## timestep spacingを選べるようにし、既定は変えない
 
-`uniform`はstep数が学習schedule（1000）を割り切るとき、最ノイズtimestepへ到達しない。
+`uniform`はstep数が2以上で学習schedule（1000）を割り切るとき、最ノイズtimestepへ到達しない。1 stepは
+途中から始めると純noiseがほぼそのまま残るため、どのspacingでも最ノイズtimestepを使う。
 20 stepならt=951止まりで、そこは`alphas_cumprod`が5.6e-3、つまり信号成分が√で7.5%残る点である。
 sampling自体は純noiseから始まるので、この差はsamplerが説明できない誤差として残る。step数が
 多ければ吸収されるが、少ないと残る。割り切れないstep数はlinspace分岐に落ちてt=999から始まるため、

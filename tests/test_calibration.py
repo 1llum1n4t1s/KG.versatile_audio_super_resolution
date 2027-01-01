@@ -126,7 +126,6 @@ def test_gains_are_clamped_and_leave_the_source_band_alone():
     low = _tone(1000) + _tone(15000, amplitude=0.1)
     source = _tone(1000)
 
-    # A prediction far below everything asks for the maximum cut.
     model = _FixedPrediction(bands, level=-30.0)
     gains_db, cutoff = calibration._band_gains(model, low, source, edges)
 
@@ -257,11 +256,12 @@ def test_training_pairs_mask_only_bands_above_the_cutoff(trainer, tmp_path):
     assert 0.0 < float(mask.mean()) < 1.0
     per_band = mask[0]
     change_points = (per_band[1:] != per_band[:-1]).sum()
-    assert change_points == 1  # zeros below the cutoff, ones above, once
+    assert change_points == 1
 
 
-def test_calibrate_output_runs_through_the_pipeline(tmp_path):
-    source = _tone(1000, seconds=1.0)
+@pytest.mark.parametrize("samples", [1, 1024, 48000])
+def test_calibrate_output_runs_through_the_pipeline(tmp_path, samples):
+    source = _tone(1000, seconds=1.0)[..., :samples]
     source_path = tmp_path / "source.wav"
     sf.write(str(source_path), source.numpy(), 48000, subtype="FLOAT")
 
@@ -270,8 +270,20 @@ def test_calibrate_output_runs_through_the_pipeline(tmp_path):
     model_path = tmp_path / "calibration.pt"
     calibration.save_calibration(model_path, model)
 
-    generated = (_tone(1000) + _tone(12000, amplitude=0.2)).reshape(1, 1, -1).numpy()
+    generated = (_tone(1000) + _tone(12000, amplitude=0.2)).reshape(1, 1, -1)[..., :samples].numpy()
     output = pipeline.calibrate_output(generated, source_path, model_path)
 
     assert output.shape == generated.shape
     assert np.isfinite(output).all()
+
+
+def test_calibration_keeps_the_top_edge_of_the_source_band():
+    edges = calibration.band_edges()
+    top_bin = edges[15] - 2
+    source = _tone(top_bin * 48000 / calibration._N_FFT).unsqueeze(0)
+    model = _FixedPrediction(len(edges) - 1, level=-30.0)
+
+    calibrated = calibration.apply_calibration(source, source, model)
+
+    middle = slice(8000, -8000)
+    assert float(calibrated[0, middle].std() / source[0, middle].std()) > 0.95

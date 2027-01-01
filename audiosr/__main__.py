@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 import argparse
 import logging
+import math
 import os
+import sys
+import unicodedata
 
+from audiosr.naming import output_stem
 from audiosr.sampling import (
     DEFAULT_DISCRETIZATION,
     DEFAULT_SAMPLER,
@@ -31,6 +35,16 @@ def _ddim_steps(value):
     if not 1 <= steps <= 1000:
         raise argparse.ArgumentTypeError("DDIM steps must be between 1 and 1000")
     return steps
+
+
+def _guidance_scale(value):
+    try:
+        scale = float(value)
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError("guidance scale must be a number") from exc
+    if not math.isfinite(scale):
+        raise argparse.ArgumentTypeError("guidance scale must be finite")
+    return scale
 
 
 DEFAULT_SUFFIX = "_AudioSR_Processed_48K"
@@ -118,14 +132,14 @@ def build_parser():
         choices=list(SUPPORTED_DISCRETIZATIONS),
         help=(
             "Timestep spacing. 'uniform' keeps the established schedule but "
-            "stops short of the noisiest timestep when the step count divides "
-            "1000; 'trailing' always reaches it"
+            "stops short of the noisiest timestep when a step count above 1 "
+            "divides 1000; 'trailing' always reaches it"
         ),
     )
     parser.add_argument(
         "-gs",
         "--guidance_scale",
-        type=float,
+        type=_guidance_scale,
         default=3.5,
         help="Strength of the low-pass audio conditioning (typically 2.5 to 5.0)",
     )
@@ -181,11 +195,64 @@ def build_parser():
     return parser
 
 
+def _validate_arguments(parser, args, files_todo):
+    if not files_todo:
+        parser.error("input file list does not contain any paths")
+    missing = [path for path in files_todo if not os.path.isfile(path)]
+    if missing:
+        parser.error("input audio file not found: " + ", ".join(missing))
+    for option, path in (
+        ("--lora", args.lora),
+        ("--ckpt-path", args.ckpt_path),
+        ("--config", args.config),
+        ("--calibration", args.calibration),
+    ):
+        if path is not None and not os.path.isfile(path):
+            parser.error(f"{option} file not found: {path}")
+    if args.chunking:
+        if args.chunk_duration <= 0:
+            parser.error("--chunk_duration must be positive")
+        if not 0 <= args.overlap_duration < args.chunk_duration:
+            parser.error(
+                "--overlap_duration must be non-negative and less than --chunk_duration"
+            )
+
+
+def _create_run_directory(parent, timestamp):
+    os.makedirs(parent or ".", exist_ok=True)
+    attempt = 1
+    while True:
+        name = timestamp if attempt == 1 else f"{timestamp}_{attempt}"
+        path = os.path.join(parent, name)
+        try:
+            os.mkdir(path)
+            return path
+        except FileExistsError:
+            attempt += 1
+
+
+def _name_key(name):
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _unique_name(name, used_names):
+    stem = output_stem(name)
+    candidate, number = stem, 1
+    while _name_key(candidate) in used_names:
+        number += 1
+        candidate = f"{stem}_{number}"
+    used_names.add(_name_key(candidate))
+    return candidate
+
+
 def main(argv=None):
     """Run AudioSR and return a process exit status."""
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
 
-    # Keep model imports out of module import and parser/help paths.
     os.environ["TOKENIZERS_PARALLELISM"] = "true"
     import torch
     from audiosr import (
@@ -203,23 +270,19 @@ def main(argv=None):
     matplotlib_logger.setLevel(logging.WARNING)
 
     torch.set_float32_matmul_precision("high")
-    save_path = os.path.join(args.save_path, get_time())
-    os.makedirs(save_path, exist_ok=True)
-
     random_seed = args.seed
     sample_rate = 48000
     latent_t_per_second = 12.8
     guidance_scale = args.guidance_scale
 
     if args.input_file_list is not None:
-        print("Generate audio based on the text prompts in %s" % args.input_file_list)
-        # Ignore blank/whitespace-only lines so they cannot become input paths.
+        print("Processing the audio files listed in %s" % args.input_file_list)
         files_todo = [path.strip() for path in read_list(args.input_file_list) if path.strip()]
     else:
         files_todo = [args.input_audio_file]
 
-    if not files_todo:
-        build_parser().error("input file list does not contain any paths")
+    _validate_arguments(parser, args, files_todo)
+    save_path = _create_run_directory(args.save_path, get_time())
 
     model_options = {"lora_path": args.lora} if args.lora is not None else {}
     if args.ckpt_path is not None:
@@ -228,6 +291,7 @@ def main(argv=None):
         model_options["config"] = args.config
     audiosr = build_model(model_name=args.model_name, device=args.device, **model_options)
 
+    used_names = set()
     for input_file in files_todo:
         if args.chunking:
             waveform = super_resolution_long_audio(
@@ -260,13 +324,12 @@ def main(argv=None):
         if args.preserve_input_rate:
             waveform, output_rate = restore_high_rate(waveform, input_file)
 
-        # The stock suffix names the model's own rate, which stops being the
-        # output's rate as soon as the input's is preserved. An explicit
-        # --suffix is the caller's choice and is left alone.
         suffix = args.suffix
         if suffix == DEFAULT_SUFFIX and output_rate != sample_rate:
             suffix = rate_suffix(output_rate)
-        name = os.path.splitext(os.path.basename(input_file))[0] + suffix
+        name = _unique_name(
+            os.path.splitext(os.path.basename(input_file))[0] + suffix, used_names
+        )
 
         save_wave(
             waveform,

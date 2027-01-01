@@ -2,8 +2,8 @@
 
 Each recording is band-limited at several cutoffs the way real sources are,
 and the predictor learns to map the band-limited envelope to the full-band
-one. The audio itself never enters the model — only fractional-octave
-envelopes do — so an hour of material and a CPU are enough.
+one. The audio itself never enters the model, only fractional-octave
+envelopes do, so an hour of material and a CPU are enough.
 
 Usage:
     python tools/train_calibration.py --audio a.wav b.wav --out calibration.pt
@@ -12,9 +12,24 @@ Usage:
 import argparse
 import os
 import pathlib
+import sys
 
 CUTOFFS_HZ = (2000, 4000, 8000, 12000)
 SAMPLE_RATE = 48000
+
+
+def _cutoff(value):
+    cutoff = int(value)
+    if not 0 < cutoff < SAMPLE_RATE // 2:
+        raise argparse.ArgumentTypeError("must be above 0 and below 24000")
+    return cutoff
+
+
+def _epochs(value):
+    epochs = int(value)
+    if epochs < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return epochs
 
 
 def build_parser():
@@ -29,12 +44,12 @@ def build_parser():
     parser.add_argument("--out", type=pathlib.Path, required=True)
     parser.add_argument(
         "--cutoffs",
-        type=int,
+        type=_cutoff,
         nargs="+",
         default=list(CUTOFFS_HZ),
         help="Band limits applied to build training pairs.",
     )
-    parser.add_argument("--epochs", type=int, default=400)
+    parser.add_argument("--epochs", type=_epochs, default=400)
     parser.add_argument("--learning_rate", type=float, default=1e-3)
     parser.add_argument("--seed", type=int, default=0)
     return parser
@@ -111,6 +126,7 @@ def train(features, targets, mask, epochs, learning_rate, seed):
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    sys.path.insert(0, os.fspath(pathlib.Path(__file__).resolve().parents[1]))
 
     import torch
 
@@ -120,6 +136,8 @@ def main(argv=None):
     features = torch.cat([part[0] for part in parts])
     targets = torch.cat([part[1] for part in parts])
     mask = torch.cat([part[2] for part in parts])
+    if not mask.any():
+        raise SystemExit("no band above the cutoffs to learn from; lower --cutoffs")
     print(
         f"training on {features.shape[0]} frames from {len(args.audio)} files "
         f"x {len(args.cutoffs)} cutoffs"

@@ -111,7 +111,6 @@ class PairDataset:
                 raise ValueError(f"Short read or non-finite training audio: {row[key]}")
             audio.append(values)
         reference, degraded = audio
-        # 条件側の正規化を推論と揃え、同じoffset/gainを正解にも適用する。
         offset = degraded.mean()
         peak = np.max(np.abs(degraded - offset)) + 1e-8
         reference = (reference - offset) / peak * 0.5
@@ -145,12 +144,15 @@ def evaluate(model, loader, device, batches, seed):
     model.eval()
     scores = []
     devices = [device.index if device.index is not None else torch.cuda.current_device()] if device.type == "cuda" else []
+    mps_state = torch.mps.get_rng_state() if device.type == "mps" else None
     with torch.random.fork_rng(devices=devices), torch.no_grad():
         torch.manual_seed(seed)
         for index, batch in enumerate(loader):
             if index >= batches:
                 break
             scores.append((float(batch_loss(model, batch, 0.0)), len(batch["waveform"])))
+    if mps_state is not None:
+        torch.mps.set_rng_state(mps_state)
     model.model.diffusion_model.train()
     return sum(loss * size for loss, size in scores) / sum(size for _, size in scores)
 
@@ -239,6 +241,7 @@ def train(args):
                     save_lora(model, output / f"step-{step:07d}.safetensors", {**metadata, **record})
                 history.write(json.dumps(record, allow_nan=False) + "\n")
                 history.flush()
+                state.pop("validation_loss", None)
                 state.update(record)
                 state_path.write_text(json.dumps(state, indent=2, allow_nan=False) + "\n", encoding="utf-8")
                 print(json.dumps(record), flush=True)
@@ -254,7 +257,6 @@ def train(args):
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    # checkoutから直接実行しても、インストール済みの別版へ接続しない。
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     try:
         train(args)

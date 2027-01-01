@@ -37,7 +37,6 @@ def make_beta_schedule(
         alphas = torch.cos(alphas).pow(2)
         alphas = alphas / alphas[0]
         betas = 1 - alphas[1:] / alphas[:-1]
-        # betas = np.clip(betas, a_min=0, a_max=0.999)
 
     elif schedule == "sqrt_linear":
         betas = torch.linspace(
@@ -64,14 +63,16 @@ def make_ddim_timesteps(
         )
 
     num_ddim_timesteps = int(num_ddim_timesteps)
-    if ddim_discr_method == "trailing":
-        # Anchor the schedule to the noisiest timestep. "uniform" reaches it
-        # only when the step count does not divide the training schedule, and
-        # sampling starts from pure noise, so a schedule that stops short leaves
-        # a signal component the sampler never accounts for.
+    spacings = ("trailing", "uniform", "quad")
+    if num_ddim_timesteps == 1 and ddim_discr_method in spacings:
+        steps_out = np.array([num_ddpm_timesteps - 1], dtype=np.int64)
+    elif ddim_discr_method == "trailing":
         stride = num_ddpm_timesteps / num_ddim_timesteps
         steps_out = (
-            np.round(np.arange(num_ddpm_timesteps, 0, -stride)).astype(np.int64) - 1
+            np.round(
+                np.arange(num_ddpm_timesteps, 0, -stride)[:num_ddim_timesteps]
+            ).astype(np.int64)
+            - 1
         )[::-1].copy()
         steps_out = np.clip(steps_out, 0, num_ddpm_timesteps - 1)
     elif ddim_discr_method == "uniform":
@@ -81,12 +82,8 @@ def make_ddim_timesteps(
             legacy_timesteps.size == num_ddim_timesteps
             and legacy_timesteps[-1] < num_ddpm_timesteps
         ):
-            # Preserve the established schedules for exact divisors such as
-            # the default 50 steps.
             steps_out = legacy_timesteps
         else:
-            # Non-divisors produced the wrong number of steps, while 501+
-            # could include the invalid index ``num_ddpm_timesteps``.
             steps_out = np.rint(
                 np.linspace(
                     0,
@@ -106,8 +103,6 @@ def make_ddim_timesteps(
                 )
                 ** 2
             ).astype(np.int64) + 1
-            # Retain the established quadratic targets where possible while
-            # reserving enough integer slots for a strictly increasing result.
             max_timestep = min(
                 num_ddpm_timesteps - 1,
                 max(int(num_ddpm_timesteps * 0.8) + 1, num_ddim_timesteps),
@@ -136,11 +131,9 @@ def make_ddim_timesteps(
 
 
 def make_ddim_sampling_parameters(alphacums, ddim_timesteps, eta, verbose=True):
-    # select alphas for computing the variance schedule
     alphas = alphacums[ddim_timesteps]
     alphas_prev = np.asarray([alphacums[0]] + alphacums[ddim_timesteps[:-1]].tolist())
 
-    # according the the formula provided in https://arxiv.org/abs/2010.02502
     sigmas = eta * np.sqrt(
         (1 - alphas_prev) / (1 - alphas) * (1 - alphas / alphas_prev)
     )
@@ -191,7 +184,6 @@ def checkpoint(func, inputs, params, flag):
     :param flag: if False, disable gradient checkpointing.
     """
     if flag and torch.is_grad_enabled():
-        # 非reentrant方式は凍結parameter・None入力を扱い、LoRA dropoutのRNGも保存する。
         return torch_checkpoint(func, *inputs, use_reentrant=False)
     return func(*inputs)
 
@@ -266,7 +258,6 @@ def normalization(channels):
     return GroupNorm32(32, channels)
 
 
-# PyTorch 1.7 has SiLU, but we support PyTorch 1.5.
 class SiLU(nn.Module):
     def forward(self, x):
         return x * torch.sigmoid(x)

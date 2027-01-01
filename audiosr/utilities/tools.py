@@ -8,17 +8,10 @@ import json
 import torch
 import torch.nn.functional as F
 import numpy as np
-import matplotlib
 from scipy.io import wavfile
-from matplotlib import pyplot as plt
-
-
-matplotlib.use("Agg")
 
 import hashlib
-import os
 
-import requests
 from tqdm import tqdm
 
 URL_MAP = {
@@ -55,12 +48,10 @@ def read_json(dataset_json_file):
 
 
 def copy_test_subset_data(metadata, testset_copy_target_path):
-    # metadata = read_json(testset_metadata)
     os.makedirs(testset_copy_target_path, exist_ok=True)
     if len(os.listdir(testset_copy_target_path)) == len(metadata):
         return
     else:
-        # delete files in folder testset_copy_target_path
         for file in os.listdir(testset_copy_target_path):
             try:
                 os.remove(os.path.join(testset_copy_target_path, file))
@@ -100,7 +91,18 @@ def get_restore_step(path):
         return fname, 0
 
 
+def _pyplot():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from matplotlib import pyplot
+
+    return pyplot
+
+
 def download(url, local_path, chunk_size=1024):
+    import requests
+
     os.makedirs(os.path.split(local_path)[0], exist_ok=True)
     with requests.get(url, stream=True) as r:
         total_size = int(r.headers.get("content-length", 0))
@@ -210,7 +212,6 @@ def retrieve(
                 raise KeyNotFoundError(e, keys=keys, visited=visited)
 
             visited += [key]
-        # final expansion of retrieved value
         if expand and callable(list_or_dict):
             list_or_dict = list_or_dict()
             parent[last_key] = list_or_dict
@@ -279,20 +280,6 @@ def to_device(data, device):
 
 
 def log(logger, step=None, fig=None, audio=None, sampling_rate=22050, tag=""):
-    # if losses is not None:
-    #     logger.add_scalar("Loss/total_loss", losses[0], step)
-    #     logger.add_scalar("Loss/mel_loss", losses[1], step)
-    #     logger.add_scalar("Loss/mel_postnet_loss", losses[2], step)
-    #     logger.add_scalar("Loss/pitch_loss", losses[3], step)
-    #     logger.add_scalar("Loss/energy_loss", losses[4], step)
-    #     logger.add_scalar("Loss/duration_loss", losses[5], step)
-    #     if(len(losses) > 6):
-    #         logger.add_scalar("Loss/disc_loss", losses[6], step)
-    #         logger.add_scalar("Loss/fmap_loss", losses[7], step)
-    #         logger.add_scalar("Loss/r_loss", losses[8], step)
-    #         logger.add_scalar("Loss/g_loss", losses[9], step)
-    #         logger.add_scalar("Loss/gen_loss", losses[10], step)
-    #         logger.add_scalar("Loss/diff_loss", losses[11], step)
 
     if fig is not None:
         logger.add_figure(tag, fig)
@@ -356,13 +343,6 @@ def synth_one_sample_val(
         stats = json.load(f)
         stats = stats["pitch"] + stats["energy"][:2]
 
-    # from datetime import datetime
-    # now = datetime.now()
-    # current_time = now.strftime("%D:%H:%M:%S")
-    # np.save(("mel_pred_%s.npy" % current_time).replace("/","-"), mel_prediction.cpu().numpy())
-    # np.save(("postnet_mel_prediction_%s.npy" % current_time).replace("/","-"), postnet_mel_prediction.cpu().numpy())
-    # np.save(("mel_target_%s.npy" % current_time).replace("/","-"), mel_target.cpu().numpy())
-
     fig = plot_mel(
         [
             (mel_prediction.cpu().numpy(), pitch, energy),
@@ -417,7 +397,7 @@ def synth_one_sample(mel_input, mel_prediction, labels, vocoder):
 
 
 def synth_samples(targets, predictions, vocoder, model_config, preprocess_config, path):
-    # (diff_output, diff_loss, latent_loss) = diffusion
+    plt = _pyplot()
 
     basenames = targets[0]
 
@@ -426,19 +406,14 @@ def synth_samples(targets, predictions, vocoder, model_config, preprocess_config
         src_len = predictions[8][i].item()
         mel_len = predictions[9][i].item()
         mel_prediction = predictions[1][i, :mel_len].detach().transpose(0, 1)
-        # diff_output = diff_output[i, :mel_len].detach().transpose(0, 1)
-        # duration = predictions[5][i, :src_len].detach().cpu().numpy()
         if preprocess_config["preprocessing"]["pitch"]["feature"] == "phoneme_level":
             pitch = predictions[2][i, :src_len].detach().cpu().numpy()
-            # pitch = expand(pitch, duration)
         else:
             pitch = predictions[2][i, :mel_len].detach().cpu().numpy()
         if preprocess_config["preprocessing"]["energy"]["feature"] == "phoneme_level":
             energy = predictions[3][i, :src_len].detach().cpu().numpy()
-            # energy = expand(energy, duration)
         else:
             energy = predictions[3][i, :mel_len].detach().cpu().numpy()
-        # import ipdb; ipdb.set_trace()
         with open(
             os.path.join(preprocess_config["path"]["preprocessed_path"], "stats.json")
         ) as f:
@@ -452,7 +427,6 @@ def synth_samples(targets, predictions, vocoder, model_config, preprocess_config
             stats,
             ["Synthetized Spectrogram by PostNet"],
         )
-        # np.save("{}_postnet.npy".format(basename), mel_prediction.cpu().numpy())
         plt.savefig(os.path.join(path, "{}_postnet_2.png".format(basename)))
         plt.close()
 
@@ -470,6 +444,7 @@ def synth_samples(targets, predictions, vocoder, model_config, preprocess_config
 
 
 def plot_mel(data, titles=None):
+    plt = _pyplot()
     fig, axes = plt.subplots(len(data), 1, squeeze=False)
     if titles is None:
         titles = [None for i in range(len(data))]

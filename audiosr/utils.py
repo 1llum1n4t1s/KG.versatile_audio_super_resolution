@@ -13,12 +13,14 @@ import wave
 import torchaudio
 import progressbar
 from librosa.filters import mel as librosa_mel_fn
+from audiosr.naming import output_stem
 from audiosr.lowpass import lowpass
 
 hann_window = {}
 mel_basis = {}
 _LOWPASS_FILTER_TYPES = ("butter", "cheby1", "ellip", "bessel")
 _NUMPY_SEED_MODULUS = 2**32
+_MAX_FILENAME_LENGTH = 255
 _CHECKPOINT_REVISIONS = {
     "basic": (
         "haoheliu/audiosr_basic",
@@ -136,16 +138,13 @@ def _select_lowpass_filter_type(seed=None):
 
 
 def lowpass_filtering_prepare_inference(dl_output, filter_type=None):
-    waveform = dl_output["waveform"]  # [1, samples]
+    waveform = dl_output["waveform"]
     sampling_rate = dl_output["sampling_rate"]
 
     cutoff_freq = (
         _locate_cutoff_freq(dl_output["stft"], percentile=0.985) / 1024
     ) * 24000
     
-    # If the audio is almost empty, or the cutoff is at/above Nyquist, there
-    # is no safe filter to apply.  Return a copy so callers can still mutate
-    # the result without changing the input batch.
     if cutoff_freq < 1000 or cutoff_freq >= sampling_rate / 2:
         return {"waveform_lowpass": waveform.clone()}
 
@@ -166,15 +165,7 @@ def lowpass_filtering_prepare_inference(dl_output, filter_type=None):
     )
 
     filtered_audio = torch.FloatTensor(filtered_audio.copy()).unsqueeze(0)
-
-    if waveform.size(-1) <= filtered_audio.size(-1):
-        filtered_audio = filtered_audio[..., : waveform.size(-1)]
-    else:
-        filtered_audio = torch.functional.pad(
-            filtered_audio, (0, waveform.size(-1) - filtered_audio.size(-1))
-        )
-
-    return {"waveform_lowpass": filtered_audio}
+    return {"waveform_lowpass": pad_wav(filtered_audio, waveform.size(-1))}
 
 
 def mel_spectrogram_train(y):
@@ -230,7 +221,6 @@ def mel_spectrogram_train(y):
 def pad_spec(log_mel_spec, target_frame):
     n_frames = log_mel_spec.shape[0]
     p = target_frame - n_frames
-    # cut and pad
     if p > 0:
         m = torch.nn.ZeroPad2d((0, 0, 0, p))
         log_mel_spec = m(log_mel_spec)
@@ -289,7 +279,7 @@ def read_wav_file(filename, channel=0):
     if(duration > 10.24):
         print("\033[93m {}\033[00m" .format("Warning: audio is longer than 10.24 seconds, may degrade the model performance. It's recommand to truncate your audio to 5.12 seconds before input to AudioSR to get the best performance."))
 
-    padding_samples = 245_760  # 5.12 seconds at 48 kHz
+    padding_samples = 245_760
     target_samples = (
         (source_samples + padding_samples - 1) // padding_samples
     ) * padding_samples
@@ -300,7 +290,7 @@ def read_wav_file(filename, channel=0):
     if waveform.shape[-1] > 0:
         waveform = normalize_wav(
             waveform
-        )  # TODO rescaling the waveform will cause low LSD score
+        )
     waveform = pad_wav(waveform, target_length=target_samples)
     return waveform, target_frame, pad_duration
 
@@ -312,7 +302,7 @@ def read_audio_file(filename):
 
 def read_list(fname):
     result = []
-    with open(fname, "r", encoding="utf-8") as f:
+    with open(fname, "r", encoding="utf-8-sig") as f:
         for each in f.readlines():
             each = each.strip("\n")
             result.append(each)
@@ -349,6 +339,23 @@ def seed_everything(seed):
 
 
 
+def _is_windows():
+    return os.name == "nt"
+
+
+def _print_path(message, path):
+    try:
+        print(message % path)
+    except UnicodeEncodeError:
+        print(message % ascii(path))
+
+
+def _filename_length(fname):
+    if _is_windows():
+        return len(fname.encode("utf-16-le", errors="surrogatepass")) // 2
+    return len(fname.encode("utf-8", errors="surrogateescape"))
+
+
 def save_wave(waveform, inputpath, savepath, name="outwav", samplerate=48000):
     """Save ``[batch, channels, samples]`` without changing its sample count.
 
@@ -365,8 +372,6 @@ def save_wave(waveform, inputpath, savepath, name="outwav", samplerate=48000):
     if waveform.ndim == 1:
         batches = waveform[np.newaxis, np.newaxis, :]
     elif waveform.ndim == 2:
-        # Preserve the historical contract: two dimensions mean a batch of
-        # mono outputs. Multi-channel output is represented explicitly as BCT.
         batches = waveform[:, np.newaxis, :]
     elif waveform.ndim == 3:
         batches = waveform
@@ -386,27 +391,28 @@ def save_wave(waveform, inputpath, savepath, name="outwav", samplerate=48000):
     os.makedirs(savepath, exist_ok=True)
 
     for index, (channels_first, output_name) in enumerate(zip(batches, names)):
-        output_name = os.path.basename(os.fspath(output_name))
-        while output_name.lower().endswith(".wav"):
-            output_name = output_name[:-4]
-        if not output_name:
-            output_name = "outwav"
+        output_name = output_stem(output_name)
         if batches.shape[0] > 1:
             output_name = f"{output_name}_{index}"
         fname = output_name + ".wav"
 
-        # Keep each path component within the common 255-character limit.
-        # Python's hash() is randomized, so use a stable digest instead.
-        if len(fname) > 255:
-            digest = hashlib.sha256(fname.encode("utf-8")).hexdigest()
+        if _filename_length(fname) > _MAX_FILENAME_LENGTH:
+            digest = hashlib.sha256(
+                fname.encode("utf-8", errors="surrogatepass")
+            ).hexdigest()
             fname = digest[:32] + ".wav"
 
         data_to_save = np.asarray(channels_first.T)
+        if np.issubdtype(data_to_save.dtype, np.floating) and data_to_save.size:
+            data_to_save = np.nan_to_num(
+                data_to_save, nan=0.0, posinf=1.0, neginf=-1.0
+            )
+            data_to_save = data_to_save / max(1.0, float(np.max(np.abs(data_to_save))))
 
         save_path = os.path.join(savepath, fname)
-        print("\033[98m {}\033[00m" .format("Don't forget to try different seeds by setting --seed <int> so that AudioSR can have optimal performance on your hardware."))
-        print("Save audio to %s." % save_path)
         sf.write(save_path, data_to_save, samplerate=samplerate)
+        print("\033[98m {}\033[00m" .format("Don't forget to try different seeds by setting --seed <int> so that AudioSR can have optimal performance on your hardware."))
+        _print_path("Saved audio to %s.", save_path)
 
 
 def exists(x):
@@ -441,12 +447,7 @@ def instantiate_from_config(config):
         elif config == "__is_unconditional__":
             return None
         raise KeyError("Expected key `target` to instantiate.")
-    try:
-        return get_obj_from_str(config["target"])(**config.get("params", dict()))
-    except:
-        import ipdb
-
-        ipdb.set_trace()
+    return get_obj_from_str(config["target"])(**config.get("params", dict()))
 
 
 def default_audioldm_config(model_name="basic"):
@@ -473,8 +474,8 @@ class MyProgressBar:
 def download_checkpoint(checkpoint_name="basic"):
     try:
         model_id, revision = _CHECKPOINT_REVISIONS[checkpoint_name]
-    except KeyError:
-        raise ValueError("Invalid Model Name %s" % checkpoint_name)
+    except KeyError as error:
+        raise ValueError("Invalid Model Name %s" % checkpoint_name) from error
     return hf_hub_download(
         repo_id=model_id,
         filename="pytorch_model.bin",

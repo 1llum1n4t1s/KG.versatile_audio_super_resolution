@@ -1,7 +1,9 @@
+import math
 import os
 import re
 import hashlib
 import json
+import warnings
 from collections.abc import Mapping
 
 import yaml
@@ -11,6 +13,7 @@ import numpy as np
 import torch.nn.functional as F
 
 import audiosr.latent_diffusion.modules.phoneme_encoder.text as text
+from audiosr.checkpoint import load_checkpoint
 from audiosr.latent_diffusion.models.ddpm import LatentDiffusion
 from audiosr.sampling import (
     DEFAULT_DISCRETIZATION,
@@ -34,7 +37,8 @@ from audiosr.utils import (
 
 
 _SAMPLE_RATE = 48000
-_SEGMENT_SAMPLES = 245760  # 5.12 seconds at the model's 48 kHz rate
+_SEGMENT_SAMPLES = 245760
+_RECOMMENDED_MAX_SAMPLES = 2 * _SEGMENT_SAMPLES
 
 
 def text2phoneme(data):
@@ -70,7 +74,6 @@ def extract_kaldi_fbank_feature(waveform, sampling_rate, log_mel_spec):
 
     TARGET_LEN = log_mel_spec.size(0)
 
-    # cut and pad
     n_frames = fbank.shape[0]
     p = TARGET_LEN - n_frames
     if p > 0:
@@ -81,7 +84,7 @@ def extract_kaldi_fbank_feature(waveform, sampling_rate, log_mel_spec):
 
     fbank = (fbank - norm_mean) / (norm_std * 2)
 
-    return {"ta_kaldi_fbank": fbank}  # [1024, 128]
+    return {"ta_kaldi_fbank": fbank}
 
 
 def _as_mono_numpy(waveform):
@@ -125,15 +128,34 @@ def _prepare_mono_batch(
     target_frame = int(padded_samples) // 480
     normalized = normalize_wav(waveform)
     normalized = pad_wav(normalized, target_length=int(padded_samples))
-    normalized = np.asarray(normalized, dtype=np.float32)
-    if normalized.ndim == 1:
-        normalized = normalized[None, :]
+    normalized = np.atleast_2d(np.asarray(normalized, dtype=np.float32))
 
     log_mel_spec, stft = wav_feature_extraction(
         torch.from_numpy(normalized), target_frame
     )
+    batch = _build_feature_batch(
+        normalized,
+        stft,
+        log_mel_spec,
+        target_frame,
+        add_batch_dimension,
+        lowpass_filter_type,
+        codec_mode,
+    )
+    return batch, duration
+
+
+def _build_feature_batch(
+    waveform,
+    stft,
+    log_mel_spec,
+    target_frame,
+    add_batch_dimension,
+    lowpass_filter_type,
+    codec_mode,
+):
     batch = {
-        "waveform": torch.as_tensor(normalized, dtype=torch.float32),
+        "waveform": torch.as_tensor(waveform, dtype=torch.float32),
         "stft": torch.as_tensor(stft, dtype=torch.float32),
         "log_mel_spec": torch.as_tensor(log_mel_spec, dtype=torch.float32),
         "sampling_rate": _SAMPLE_RATE,
@@ -141,28 +163,22 @@ def _prepare_mono_batch(
     if codec_mode:
         batch["waveform_lowpass"] = batch["waveform"]
         batch["lowpass_mel"] = batch["log_mel_spec"]
-        if add_batch_dimension:
-            for key, value in list(batch.items()):
-                if isinstance(value, torch.Tensor):
-                    batch[key] = value.float().unsqueeze(0)
-        return batch, duration
-    batch.update(
-        lowpass_filtering_prepare_inference(
-            batch, filter_type=lowpass_filter_type
+    else:
+        batch.update(
+            lowpass_filtering_prepare_inference(
+                batch, filter_type=lowpass_filter_type
+            )
         )
-    )
-    if "waveform_lowpass" not in batch:
-        raise RuntimeError("lowpass feature preparation did not return waveform_lowpass")
-
-    lowpass_mel, _ = wav_feature_extraction(batch["waveform_lowpass"], target_frame)
-    batch["lowpass_mel"] = lowpass_mel
+        batch["lowpass_mel"], _ = wav_feature_extraction(
+            batch["waveform_lowpass"], target_frame
+        )
 
     if add_batch_dimension:
         for key, value in list(batch.items()):
             if isinstance(value, torch.Tensor):
                 batch[key] = value.float().unsqueeze(0)
 
-    return batch, duration
+    return batch
 
 
 def make_batch_for_super_resolution(
@@ -174,31 +190,15 @@ def make_batch_for_super_resolution(
 ):
     if waveform is None:
         log_mel_spec, stft, waveform, duration, target_frame = read_audio_file(input_file)
-        batch = {
-            "waveform": torch.as_tensor(waveform, dtype=torch.float32),
-            "stft": torch.as_tensor(stft, dtype=torch.float32),
-            "log_mel_spec": torch.as_tensor(log_mel_spec, dtype=torch.float32),
-            "sampling_rate": _SAMPLE_RATE,
-        }
-        if codec_mode:
-            batch["waveform_lowpass"] = batch["waveform"]
-            batch["lowpass_mel"] = batch["log_mel_spec"]
-            for key, value in list(batch.items()):
-                if isinstance(value, torch.Tensor):
-                    batch[key] = value.float().unsqueeze(0)
-            return batch, duration
-        batch.update(
-            lowpass_filtering_prepare_inference(
-                batch, filter_type=lowpass_filter_type
-            )
+        batch = _build_feature_batch(
+            waveform,
+            stft,
+            log_mel_spec,
+            target_frame,
+            True,
+            lowpass_filter_type,
+            codec_mode,
         )
-        if "waveform_lowpass" not in batch:
-            raise RuntimeError("lowpass feature preparation did not return waveform_lowpass")
-        lowpass_mel, _ = wav_feature_extraction(batch["waveform_lowpass"], target_frame)
-        batch["lowpass_mel"] = lowpass_mel
-        for key, value in list(batch.items()):
-            if isinstance(value, torch.Tensor):
-                batch[key] = value.float().unsqueeze(0)
         return batch, duration
 
     waveform = _as_mono_numpy(waveform)
@@ -222,13 +222,7 @@ _VAE_FEATURE_EXTRACT = (
 
 
 def _read_state_dict(ckpt_path):
-    if os.fsdecode(ckpt_path).lower().endswith(".safetensors"):
-        from safetensors.torch import load_file
-
-        checkpoint = load_file(ckpt_path, device="cpu")
-    else:
-        checkpoint = torch.load(ckpt_path, map_location="cpu", weights_only=True)
-
+    checkpoint = load_checkpoint(ckpt_path)
     if isinstance(checkpoint, Mapping) and "state_dict" in checkpoint:
         return checkpoint["state_dict"]
     return checkpoint
@@ -303,13 +297,11 @@ def build_model(ckpt_path=None, config=None, device=None, model_name="basic",
     if ckpt_path is None:
         ckpt_path = download_checkpoint(model_name)
     else:
-        # os.fspath keeps pathlib.Path and other PathLike values supported while
-        # preserving an explicitly supplied checkpoint instead of downloading one.
         ckpt_path = os.fspath(ckpt_path)
 
     if config is not None:
-        assert type(config) is str
-        config = yaml.load(open(config, "r"), Loader=yaml.FullLoader)
+        with open(config, "r", encoding="utf-8") as handle:
+            config = yaml.safe_load(handle)
     else:
         config = default_audioldm_config(model_name)
 
@@ -326,21 +318,15 @@ def build_model(ckpt_path=None, config=None, device=None, model_name="basic",
                 config, sort_keys=True, separators=(",", ":"), allow_nan=False,
             ).encode("utf-8")).hexdigest(),
         }
-        # 既存EMAは後付けLoRAを追跡しない。学習・適用とも実パラメーターを使う。
-        config["model"]["params"]["use_ema"] = False
-    # # Use text as condition instead of using waveform during training
+    config["model"]["params"]["use_ema"] = False
     config["model"]["params"]["device"] = device
-    # config["model"]["params"]["cond_stage_key"] = "text"
 
-    # The checkpoint is read before the model is built so the duplicated
-    # conditioning VAE can be dropped from both the weights and the model.
     state_dict = _read_state_dict(ckpt_path)
     shared, redundant = duplicated_first_stage_cond(config, state_dict)
     for key in redundant:
         del state_dict[key]
     config["model"]["params"]["share_first_stage_cond"] = shared
 
-    # No normalization here
     latent_diffusion = LatentDiffusion(**config["model"]["params"])
     incompatible = latent_diffusion.load_state_dict(state_dict, strict=False)
     if base_metadata is not None:
@@ -412,6 +398,10 @@ def _trim_or_pad(waveform, sample_count):
     return waveform[:sample_count]
 
 
+def _match_peak(waveform, peak):
+    return waveform / (waveform.abs().max() + 1e-8) * peak
+
+
 def _fade_pair(overlap_samples, dtype=torch.float32):
     if overlap_samples <= 0:
         return None, None
@@ -465,7 +455,6 @@ def _generate_long_audio_batch(
         if len(chunks) <= 1 or not _is_accelerator_out_of_memory(error):
             raise
 
-    # 例外のtracebackが保持する失敗フレームとtensorを解放してから再試行する。
     _clear_accelerator_cache()
     generated = []
     for offset, chunk in enumerate(chunks):
@@ -497,8 +486,7 @@ def _blend_long_audio_chunk(
 ):
     current_chunk_len = end_sample - start_sample
     processed = _trim_or_pad(processed, current_chunk_len)
-    processed_peak = torch.max(torch.abs(processed)) + 1e-8
-    processed = (processed / processed_peak) * original_peak
+    processed = _match_peak(processed, original_peak)
 
     left_overlap = min(overlap_samples, current_chunk_len) if start_sample > 0 else 0
     right_overlap = (
@@ -589,8 +577,6 @@ def restore_high_rate(generated, source_file, target_sample_rate=None):
 
     Returns the waveform as ``[1, channels, samples]`` together with its rate.
     """
-    import torchaudio
-
     restored = _as_generated_tensor(generated)
     if restored.dim() == 3:
         if restored.size(0) != 1:
@@ -619,28 +605,21 @@ def restore_high_rate(generated, source_file, target_sample_rate=None):
         restored = torchaudio.functional.resample(
             restored, orig_freq=_SAMPLE_RATE, new_freq=target
         )
+    length = math.ceil(source.size(-1) * target / source_rate)
+    restored = pad_wav(restored, length)
     if target <= _SAMPLE_RATE:
-        # The source held nothing above the model's own Nyquist, so the rate
-        # change is the whole of the work.
         return restored.unsqueeze(0).cpu().numpy(), target
 
     if source_rate != target:
         source = torchaudio.functional.resample(
             source, orig_freq=source_rate, new_freq=target
         )
+    source = pad_wav(source, length)
 
-    # The source file decides the length, since that is what the caller handed
-    # in; resampling rounds the restoration to within a sample or two of it.
-    length = source.size(-1)
-    if restored.size(-1) < length:
-        restored = torch.nn.functional.pad(restored, (0, length - restored.size(-1)))
-    else:
-        restored = restored[..., :length]
-
-    # The model level-matches its output to the source, but not exactly, so the
-    # band being spliced in is put on the restoration's scale first. Overall
-    # level is dominated by the low end, where the two already agree.
     source = source * _level_match_gain(source, restored)
+    transform_length = max(length, _HIGH_RATE_N_FFT // 2 + 1)
+    restored = pad_wav(restored, transform_length)
+    source = pad_wav(source, transform_length)
 
     window = torch.hann_window(_HIGH_RATE_N_FFT, periodic=True, dtype=restored.dtype)
     spectrum = torch.stft(
@@ -667,8 +646,8 @@ def restore_high_rate(generated, source_file, target_sample_rate=None):
         hop_length=_HIGH_RATE_HOP,
         window=window,
         center=True,
-        length=length,
-    )
+        length=transform_length,
+    )[..., :length]
     return output.unsqueeze(0).cpu().numpy(), target
 
 
@@ -698,10 +677,14 @@ def super_resolution(
         raise ValueError("load_audio must return waveform with shape [channels, samples]")
 
     original_samples = waveform.shape[-1]
+    if original_samples > _RECOMMENDED_MAX_SAMPLES:
+        warnings.warn(
+            "audio longer than 10.24 seconds uses much more memory and may lower "
+            "quality; use super_resolution_long_audio or --chunking",
+            stacklevel=2,
+        )
     outputs = []
     for channel in waveform:
-        # Reset the seed for every channel so channel processing follows the
-        # same stochastic path while retaining the existing mono model path.
         seed_everything(int(seed))
         batch, duration = make_batch_for_super_resolution(
             None, waveform=channel.detach().cpu().numpy(),
@@ -716,7 +699,8 @@ def super_resolution(
                 ddim_eta=ddim_eta,
                 discretize=discretize,
             )
-        outputs.append(_trim_or_pad(_extract_single_generated(generated), original_samples))
+        restored = _trim_or_pad(_extract_single_generated(generated), original_samples)
+        outputs.append(_match_peak(restored, channel.abs().max()))
 
     return torch.stack(outputs, dim=0).unsqueeze(0).cpu().numpy()
 
@@ -775,8 +759,6 @@ def super_resolution_long_audio(
     contribution_map = torch.zeros_like(final_waveform)
 
     for channel_index in range(channels):
-        # Reset per channel to make stochastic processing independent but
-        # reproducible across channels.
         seed_everything(int(seed))
         lowpass_filter_type = _select_lowpass_filter_type()
         chunk_records = []
@@ -850,7 +832,7 @@ def super_resolution_long_audio(
                 )
 
     final_waveform = final_waveform / contribution_map.clamp_min(1e-8)
-    return torch.clamp(final_waveform, -1.0, 1.0)
+    return final_waveform
 
 
 

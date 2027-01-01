@@ -3,8 +3,6 @@ import sys
 from pathlib import Path
 
 
-# Support invoking this compatibility wrapper from a source checkout as well
-# as from an installed package.
 repository_root = Path(__file__).resolve().parents[1]
 if str(repository_root) not in sys.path:
     sys.path.insert(0, str(repository_root))

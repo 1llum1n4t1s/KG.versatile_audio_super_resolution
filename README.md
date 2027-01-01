@@ -63,7 +63,7 @@ The first run downloads the selected checkpoint (approximately 6.18 GB each) fro
 
 ## Command-line usage
 
-Supply one file with `-i`, or a newline-separated list with `-il`. Results are written below `./output/<timestamp>` by default. `audiosr` and `python -m audiosr` are equivalent; `--help` lists every option.
+Supply one file with `-i`, or a newline-separated list with `-il`. Results are written below `./output/<timestamp>` by default. Listed files that share a name get a numbered suffix (`_2`, `_3`, ...). `audiosr` and `python -m audiosr` are equivalent; `--help` lists every option.
 
 ```shell
 audiosr -i path/to/input.wav
@@ -84,7 +84,7 @@ audiosr -i long_recording.wav --chunking --chunk_duration 15 --overlap_duration 
 | `--lora` | off | Codec-restoration adapter; requires the exact training base and configuration. See [adapter usage](docs/lora_training.md#apply-an-adapter). |
 | `-d`, `--device` | `auto` | `auto`, `cpu`, `cuda`, `cuda:N`, or `mps`. |
 | `--ddim_steps` | `50` | Sampling steps, 1 to 1000. More steps usually take longer. |
-| `--sampler` | `ddim` | `ddim`, `dpmpp2m`, or `ddpm`. |
+| `--sampler` | `ddim` | `ddim`, `dpmpp2m`, or `ddpm`. `ddpm` ignores `--ddim_steps` and always runs 1000 steps. |
 | `--ddim_eta` | `1.0` | `ddim` only: `0.0` is deterministic, `1.0` is fully ancestral. |
 | `--discretize` | `uniform` | Timestep spacing: `uniform`, `trailing`, or `quad`. |
 | `--preserve_input_rate` | off | Write at the input's own rate instead of 48 kHz. |
