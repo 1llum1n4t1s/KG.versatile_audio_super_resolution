@@ -24,7 +24,7 @@ AUTHOR = "Haohe Liu"
 MAINTAINER = "Kagayoi"
 MAINTAINER_EMAIL = "contact@kagayoi.com"
 REQUIRES_PYTHON = ">=3.14,<3.15"
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 
 REQUIRED = [
     "torch>=2.12",

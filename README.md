@@ -8,11 +8,11 @@
 > managed in [this fork](https://github.com/1llum1n4t1s/KG.versatile_audio_super_resolution);
 > upstream changes are not synced automatically.
 
-[![Version](https://img.shields.io/badge/version-1.0.5-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.6-blue.svg?style=flat-square)](CHANGELOG.md)
 [![PyPI](https://img.shields.io/pypi/v/kagayoi-audiosr?style=flat-square)](https://pypi.org/project/kagayoi-audiosr/)
 [![Python](https://img.shields.io/badge/python-3.14-blue.svg?style=flat-square)](setup.py)
 
-Current fork release: **1.0.5**. See the [changelog](CHANGELOG.md), the upstream [paper](https://arxiv.org/abs/2309.07314), and [audio samples](https://audioldm.github.io/audiosr).
+Current fork release: **1.0.6**. See the [changelog](CHANGELOG.md), the upstream [paper](https://arxiv.org/abs/2309.07314), and [audio samples](https://audioldm.github.io/audiosr).
 
 AudioSR restores high-frequency detail from a low-pass audio condition and writes a 48 kHz result. It works with music, speech, environmental recordings, and other audio. Channel layouts are preserved.
 

@@ -243,7 +243,7 @@ def test_setup_metadata_and_requirements_are_synchronized(monkeypatch):
         for classifier in captured["classifiers"]
         if classifier.startswith("Programming Language :: Python :: 3.")
     ] == ["Programming Language :: Python :: 3.14"]
-    assert captured["version"] == "1.0.5"
+    assert captured["version"] == "1.0.6"
     assert captured["url"] == "https://github.com/1llum1n4t1s/KG.versatile_audio_super_resolution"
     assert captured["author_email"] == ""
     assert captured["maintainer"] == "Kagayoi"

@@ -6,6 +6,37 @@ The upstream project history before this fork remains available in the
 
 ## [Unreleased]
 
+## [1.0.6] - 2027-01-01
+
+### Changed
+
+- Updated to Pillow 13 now that Gradio 6.34 supports it, which picks up the Pillow 13 security fixes.
+- The CLI checks input files, chunking options, guidance scale, and adapter paths before loading the model. The Gradio demo does the same for missing audio and seeds.
+- Inference no longer keeps an unused second copy of the U-Net weights, which saves about 1 GB of memory.
+- The Gradio demo has a timestep spacing option, so low step counts can use `trailing`.
+- Python and CLI restorations without chunking warn when the input is longer than 10.24 seconds.
+
+### Fixed
+
+- `--sampler ddpm` works again. It failed after loading the model; it now runs the full 1000-step schedule with guidance.
+- Restorations without chunking return to the input's peak level, as chunked ones already did, instead of a fixed half-scale peak.
+- Results that exceed full scale are scaled down as a whole when saved instead of being clipped. The Python functions return them unscaled.
+- A console that cannot display a file name no longer stops the CLI before the result is saved.
+- The Gradio demo no longer produces level jumps where chunks meet.
+- Output calibration leaves the whole source band untouched, including its top edge.
+- `--ddim_steps 1` works with every sampler and starts at the noisiest timestep, and `trailing` spacing accepts every step count from 1 to 1000.
+- Output calibration and `--preserve_input_rate` handle clips of a few milliseconds.
+- `tools/train_calibration.py` runs directly from a checkout and rejects cutoffs and epoch counts that cannot train anything.
+- `training.json` no longer pairs an older validation loss with a later LoRA training step.
+- LoRA validation no longer resets the training noise on Apple GPUs.
+- Limited NumPy to releases supported by stable Numba. Fresh installations resolved an old Numba beta that made Librosa fail to import.
+- Listed files that share a name no longer overwrite each other, and runs started in the same second use separate output directories.
+- `--preserve_input_rate` returns the input's exact sample count for sources below 48 kHz.
+- Input lists saved with a UTF-8 byte order mark no longer corrupt the first path.
+- Output names are shortened by the platform's own limit, so long non-ASCII names can be saved on Linux and macOS.
+- Model construction errors are reported directly instead of importing a debugger.
+- Fixed STFT construction with Librosa 1.x in the training utilities.
+
 ### Removed
 
 - Removed the Windows `bin/audiosr.cmd` wrapper from source checkouts. Use `python -m audiosr` or the installed `audiosr` command.
