@@ -2,278 +2,149 @@
 # AudioSR: Versatile Audio Super-resolution at Scale
 
 > [!IMPORTANT]
-> **このリポジトリは
-> [haoheliu/versatile_audio_super_resolution](https://github.com/haoheliu/versatile_audio_super_resolution)
-> からフォークした、独立メンテナンス版です。**
-> 上流の公式配布物ではありません。開発、Issue、リリースは
-> [このフォーク](https://github.com/1llum1n4t1s/KG.versatile_audio_super_resolution)
-> で管理し、上流の変更は自動同期しません。
->
-> **This is an independently maintained fork.** Development, issues, and
-> releases are managed here rather than by the upstream project.
+> **This is an independently maintained fork** of
+> [haoheliu/versatile_audio_super_resolution](https://github.com/haoheliu/versatile_audio_super_resolution),
+> not an official upstream distribution. Development, issues, and releases are
+> managed in [this fork](https://github.com/1llum1n4t1s/KG.versatile_audio_super_resolution);
+> upstream changes are not synced automatically.
 
 [![Version](https://img.shields.io/badge/version-1.0.5-blue.svg?style=flat-square)](CHANGELOG.md)
 [![PyPI](https://img.shields.io/pypi/v/kagayoi-audiosr?style=flat-square)](https://pypi.org/project/kagayoi-audiosr/)
 [![Python](https://img.shields.io/badge/python-3.14-blue.svg?style=flat-square)](setup.py)
-[![arXiv](https://img.shields.io/badge/upstream_arXiv-2309.07314-brightgreen.svg?style=flat-square)](https://arxiv.org/abs/2309.07314)
-[![Upstream samples](https://img.shields.io/badge/upstream-audio_samples-blue?logo=Github&style=flat-square)](https://audioldm.github.io/audiosr)
 
-Current fork release: **1.0.5**. See the [changelog](CHANGELOG.md) for details.
+Current fork release: **1.0.5**. See the [changelog](CHANGELOG.md), the upstream [paper](https://arxiv.org/abs/2309.07314), and [audio samples](https://audioldm.github.io/audiosr).
 
-AudioSR restores high-frequency detail from a low-pass audio condition and writes a 48 kHz result. It works with many kinds of audio, including music, speech, and environmental recordings.
+AudioSR restores high-frequency detail from a low-pass audio condition and writes a 48 kHz result. It works with music, speech, environmental recordings, and other audio. Channel layouts are preserved.
 
 ![AudioSR visualization](visualization.png)
 
 ## What AudioSR can and cannot do
 
-AudioSR is a generative audio super-resolution model. It is designed to preserve the supplied low-frequency content and synthesize plausible high-frequency detail that is missing after low-pass filtering.
+AudioSR is a generative model: it keeps the supplied low-frequency content and synthesizes plausible high-frequency detail. It cannot recover the exact information removed from the source.
 
-The inference pipeline uses a fixed 48 kHz working and output rate. Other input sample rates are resampled to 48 kHz; this does not mean that the original recording contained recoverable information above its input bandwidth.
+The pipeline works at a fixed 48 kHz. Other input rates are resampled, which does not mean the original held recoverable information above its bandwidth. A source above 48 kHz therefore loses everything over 24 kHz unless you pass `--preserve_input_rate`, which writes at the input's own rate and puts the input's own content above 24 kHz back (a 96 kHz file is named `_AudioSR_Processed_96K`). The model generates nothing up there.
 
-A source recorded above 48 kHz therefore loses everything over 24 kHz, and the result comes back at 48 kHz. `--preserve_input_rate` writes at the input's own rate instead and puts the input's own content above 24 kHz back, so a 96 kHz file stays a 96 kHz file and is named `_AudioSR_Processed_96K`. It adds no bandwidth: the model generates nothing up there either way, and on real recordings that band usually carries only the noise floor. A 96 kHz 24-bit solo piano recording measures a flat -91 dB above 24 kHz, with no musical content at all.
-
-AudioSR is not a general restoration filter. It is not trained or intended to repair time-domain losses, packet loss, or low-frequency noise. Inputs with an unfamiliar cutoff pattern, such as some MP3 encodings, may produce weaker high-frequency inpainting. See [Important things to know to make AudioSR work](example/how_to_make_audiosr_work.md) for examples and low-pass preprocessing guidance.
-
-Bit depth is a separate property from sample rate and generated bandwidth. Increasing the output sample rate or synthesizing high frequencies does not recover information that was lost through low bit depth.
-
-## Highlights in this fork
-
-- Mono and multi-channel audio are preserved through CLI, long-audio, Gradio,
-  and output-writing paths.
-- Long recordings use overlap-and-add chunking with bounded GPU batches,
-  including safe handling of short final chunks and single-chunk OOM retry.
-- Long-audio and local Gradio batching keep deterministic seeds and reuse the
-  selected model between requests.
-- Local Safetensors checkpoints are supported. PyTorch checkpoints are loaded
-  with `weights_only=True`.
-- Audio decoding and output use SoundFile directly, without requiring
-  `ffprobe` for ordinary inference.
-- Python 3.14 and current PyTorch installations are supported.
-
-## Project history
-
-- 2025-06-28: Added an [LSD calculation pitfall demonstration](example/lsd_calculation_pitfall/README.md) showing the importance of energy scaling for fair Log Spectral Distance evaluation.
-- 2024-12-31: The training code of AudioSR can be found [here](https://drive.google.com/file/d/1BaZuHbk1AfURX7SvkaD5_ZWLwun-wdpW/view?usp=drive_link) (for reference only; the code is not carefully organized).
-- 2024-12-16: Added [Important things to know to make AudioSR work](example/how_to_make_audiosr_work.md).
-- 2023-09-24: Fixed a Windows error and a librosa warning (@ORI-Muchim).
-- 2023-09-16: Fixed the DC shift issue and duration padding bug, and updated the default DDIM steps to 50.
+AudioSR is not a general restoration filter. It is not intended to repair time-domain losses, packet loss, or low-frequency noise. Unfamiliar cutoff patterns, such as some MP3 encodings, may produce weaker results; see [Important things to know to make AudioSR work](example/how_to_make_audiosr_work.md). Raising the sample rate does not recover information lost to low bit depth.
 
 ## Installation
 
+AudioSR requires Python 3.14. Create and activate an isolated environment first:
+
 ```shell
-# Windows PowerShell (venv, using uv)
 uv venv --python 3.14 .venv
-.venv\Scripts\Activate.ps1
-
-# macOS/Linux (venv, using uv)
-uv venv --python 3.14 .venv
-source .venv/bin/activate
-
-# Or use conda instead of venv:
-# conda create -n audiosr python=3.14
-# conda activate audiosr
+.venv\Scripts\Activate.ps1    # Windows PowerShell
+source .venv/bin/activate     # macOS/Linux
 ```
 
-AudioSR requires Python 3.14. Use an isolated environment and activate it before installing anything.
-
-Install PyTorch before AudioSR. Select the wheel for the operating system, Python version, and accelerator from the [official PyTorch installation selector](https://pytorch.org/get-started/locally/). For an RTX 50-series/Blackwell machine, a current official stable CUDA 13.0 wheel can be installed with this example:
+Then install PyTorch, TorchVision, and TorchAudio with the command for your platform from the [official PyTorch selector](https://pytorch.org/get-started/locally/) (CPU, CUDA, macOS) or the [AMD ROCm installer](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html) (AMD GPUs and Ryzen APUs). Keep all three from the same command; their release numbers can differ. Examples, which may change as new wheels are published:
 
 ```shell
+# RTX 50-series / CUDA 13.0
 python -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu130
-```
 
-The selector is the source of truth for CPU, CUDA, and macOS. For AMD GPUs and Ryzen APUs, use the hardware-specific command from the [AMD ROCm PyTorch installer](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html). For example, the Windows command for a `gfx1103` Radeon 760M/780M using the stable PyTorch 2.13 family with ROCm 10.1 is:
-
-```shell
+# Windows, gfx1103 (Radeon 760M/780M), ROCm 10.1
 python -m pip install --index-url https://stable.repo.amd.com/rocm/whl-next/ "torch[device-gfx1103]==2.13.0+rocm10.1.0" "torchvision[device-gfx1103]==0.28.0+rocm10.1.0" "torchaudio==2.11.0.2+rocm10.1.0"
 ```
 
-These commands are examples for the matching platform and may change as PyTorch or ROCm publishes new compatible wheels. Always use the current command from the corresponding official installer.
-
-The dependency ranges accept these accelerator builds as well as newer CPU wheels. Keep the three PyTorch packages from the same official installation command; their release numbers can differ across platforms.
-
-Install this fork from PyPI:
+Install this fork:
 
 ```shell
 python -m pip install kagayoi-audiosr
-```
 
-To install the latest source instead, use the repository or a local checkout:
-
-```shell
+# Or the latest source:
 python -m pip install git+https://github.com/1llum1n4t1s/KG.versatile_audio_super_resolution.git
-# Local checkout:
-# python -m pip install .
 ```
 
-The PyPI distribution is named `kagayoi-audiosr`, while the Python import and
-command remain `audiosr`. The separate `audiosr==0.0.7` distribution is the
-older upstream release and does not contain the changes documented here.
+The PyPI distribution is `kagayoi-audiosr`; the Python import and command are `audiosr`. The separate `audiosr==0.0.7` distribution is the older upstream release.
 
 ### Model downloads and disk space
 
-The first run downloads the selected checkpoint from Hugging Face automatically:
-
-- `basic`: approximately 6.18 GB.
-- `speech`: approximately 6.18 GB.
-- Both checkpoints: approximately 12.36 GB, plus the Hugging Face cache and temporary working space.
-
-Hugging Face reuses a cached checkpoint on later runs, so each model needs to be downloaded only once per cache. By default this is below `~/.cache/huggingface/hub` (including the corresponding user-profile path on Windows); `HF_HOME` can select another cache location. Make sure the cache volume has room for the model files and temporary output before starting inference.
+The first run downloads the selected checkpoint (approximately 6.18 GB each) from Hugging Face and then reuses the cache. The cache is below `~/.cache/huggingface/hub` by default; set `HF_HOME` to move it. Leave room for the model and temporary output.
 
 ## Command-line usage
 
-Run `python -m audiosr --help` for the installed command's help. Supply one input file with `-i`, or a newline-separated list with `-il`. Results are written below `./output/<timestamp>` by default.
-
-Process one file:
+Supply one file with `-i`, or a newline-separated list with `-il`. Results are written below `./output/<timestamp>` by default. `audiosr` and `python -m audiosr` are equivalent; `--help` lists every option.
 
 ```shell
-python -m audiosr -i path/to/input.wav
+audiosr -i path/to/input.wav
+audiosr -il batch.lst --model_name speech -s ./output
+
+# Long audio, overlap-and-add; chunk duration must exceed overlap duration
+audiosr -i long_recording.wav --chunking --chunk_duration 15 --overlap_duration 2
 ```
-
-Process a list of files and select the speech checkpoint:
-
-```shell
-python -m audiosr -il batch.lst --model_name speech -s ./output
-```
-
-Process long audio with overlap-and-add chunking. `--chunk_duration` must be greater than `--overlap_duration`:
-
-```shell
-python -m audiosr -i long_recording.wav \
-  --chunking --chunk_duration 15 --overlap_duration 2
-```
-
-After installation, the `audiosr` executable is also available on supported shells, so the equivalent form is `audiosr -i path/to/input.wav`.
-
-### Device selection
-
-`-d/--device` defaults to `auto`, which selects the PyTorch CUDA/HIP device when available, then Apple MPS, and otherwise CPU. The supported values are:
-
-- `auto`
-- `cpu`
-- `cuda`
-- `cuda:N` (for example, `cuda:0` or `cuda:1`)
-- `mps`
-
-PyTorch intentionally exposes ROCm through the `torch.cuda` API, so ROCm users must select `cuda` or `cuda:N`, not `rocm`. `torch.version.hip` can be used to distinguish a ROCm build from a CUDA build. DirectML is not supported. MPS support depends on the installed PyTorch build and the macOS/Apple hardware; if MPS fails, use a compatible CUDA or CPU installation.
-
-Examples:
-
-```shell
-python -m audiosr -i path/to/input.wav -d cuda:0
-python -m audiosr -i path/to/input.wav -d mps
-python -m audiosr -i path/to/input.wav -d cpu
-```
-
-### Tuning and performance
-
-The most relevant options are:
 
 | Option | Default | Description |
 | --- | ---: | --- |
-| `-i`, `--input_audio_file` | — | One input audio file. Use either this or `-il`. |
-| `-il`, `--input_file_list` | — | Text file containing one input path per line. |
+| `-i`, `--input_audio_file` | — | One input audio file. |
+| `-il`, `--input_file_list` | — | Text file with one input path per line. |
 | `-s`, `--save_path` | `./output` | Parent directory for timestamped output. |
-| `--model_name` | `basic` | Checkpoint: `basic` or `speech`. |
-| `--ckpt-path` | automatic download | Local base checkpoint. |
+| `--model_name` | `basic` | `basic` or `speech`. |
+| `--ckpt-path` | automatic download | Local base checkpoint (`.safetensors` or PyTorch, loaded with `weights_only=True`). |
 | `--config` | model default | Model configuration YAML for a local base. |
-| `--lora` | off | Codec-restoration Safetensors adapter; requires the exact base checkpoint and configuration used for training. See [adapter usage](docs/lora_training.md#apply-an-adapter). |
+| `--lora` | off | Codec-restoration adapter; requires the exact training base and configuration. See [adapter usage](docs/lora_training.md#apply-an-adapter). |
 | `-d`, `--device` | `auto` | `auto`, `cpu`, `cuda`, `cuda:N`, or `mps`. |
-| `--ddim_steps` | `50` | Sampling steps from 1 to 1000. More steps usually take longer. |
-| `--sampler` | `ddim` | `ddim`, `dpmpp2m`, or `ddpm`. `dpmpp2m` needs far fewer steps. |
-| `--ddim_eta` | `1.0` | How stochastic each `ddim` update is: `0.0` is deterministic, `1.0` is fully ancestral. Only `ddim` uses it. |
-| `--discretize` | `uniform` | Timestep spacing: `uniform`, `trailing`, or `quad`. Use `trailing` when lowering `--ddim_steps` to a divisor of 1000. |
-| `--preserve_input_rate` | off | Write at the input's own rate instead of 48 kHz, keeping whatever the input held above 24 kHz. |
-| `--calibration` | off | Path to a learned output calibration (`tools/train_calibration.py`). Tempers the model's measured 10-28 dB overshoot in the generated band. The package ships one at `audiosr.bundled_calibration_path()`. |
-| `-gs`, `--guidance_scale` | `3.5` | Strength of the low-pass audio conditioning. |
+| `--ddim_steps` | `50` | Sampling steps, 1 to 1000. More steps usually take longer. |
+| `--sampler` | `ddim` | `ddim`, `dpmpp2m`, or `ddpm`. |
+| `--ddim_eta` | `1.0` | `ddim` only: `0.0` is deterministic, `1.0` is fully ancestral. |
+| `--discretize` | `uniform` | Timestep spacing: `uniform`, `trailing`, or `quad`. |
+| `--preserve_input_rate` | off | Write at the input's own rate instead of 48 kHz. |
+| `--calibration` | off | Path to a learned output calibration. |
+| `-gs`, `--guidance_scale` | `3.5` | Adherence to the low-pass audio condition; try 2.5–5.0 by ear. |
 | `--seed` | `42` | Integer seed for reproducible sampling. |
 | `--suffix` | `_AudioSR_Processed_48K` | Suffix appended to the output filename. |
 | `--chunking` | off | Enable long-audio chunking. |
-| `--chunk_duration` | `15` | Chunk length in seconds when chunking is enabled. |
-| `--overlap_duration` | `2` | Cross-fade overlap in seconds when chunking is enabled. |
+| `--chunk_duration`, `--overlap_duration` | `15`, `2` | Chunk length and cross-fade overlap in seconds. |
 
-The bundled calibration (`audiosr/weights/calibration_v3.pt`) was trained on
-piano, synthesizer, and orchestra excerpts plus speech from the
-[つくよみちゃんコーパス](https://tyc.rei-yumesaki.net/material/corpus/)
-(CV.夢前黎) and [VCTK](https://datashare.ed.ac.uk/handle/10283/3443)
-(CC BY 4.0); no corpus audio is redistributed, only the 134 KB envelope
-predictor learned from it.
+### Devices
 
-Start `--guidance_scale` around 2.5–5.0 and adjust by ear. This guidance scale controls adherence to the low-pass audio condition; it is not a text prompt relevance or text-to-audio control. Memory use and speed vary with input length, sampling steps, selected device, and whether chunking is enabled.
+`auto` selects the CUDA/HIP device when available, then Apple MPS, then CPU. ROCm is exposed through `torch.cuda`, so ROCm users select `cuda` or `cuda:N`. MPS support depends on the PyTorch build and hardware. DirectML is not supported.
 
-The default `--sampler ddim` with `--ddim_eta 1.0` reproduces the established
-schedule, where every update is fully ancestral and quality keeps improving with
-step count. `--sampler dpmpp2m` instead solves the deterministic
-probability-flow ODE, which converges in far fewer steps for the same number of
-network evaluations per step:
+### Samplers and step count
+
+The default (`ddim`, `--ddim_eta 1.0`, 50 steps) keeps improving with more steps. `dpmpp2m` converges in far fewer:
 
 ```shell
-python -m audiosr -i path/to/input.wav --sampler dpmpp2m --ddim_steps 30
+audiosr -i path/to/input.wav --sampler dpmpp2m --ddim_steps 30
 ```
 
-**Lowering the step count needs `--discretize trailing`.** The default
-`uniform` spacing reaches the noisiest timestep only when the step count does
-not divide 1000; at 20, 25, 50, 100 and other exact divisors it stops short, so
-sampling starts from pure noise against a schedule that still holds part of the
-signal: 7.5% of it at 20 steps, 2.8% at 50. On a music reference, `uniform` at
-20 steps scored worse than not restoring at all, while `trailing` at 20 scored
-best of everything tried and ran 14% faster, and 12 steps matched it:
+When lowering `--ddim_steps` to a divisor of 1000 (20, 25, 50, ...), use `--discretize trailing`; the default `uniform` spacing stops short of the noisiest timestep, which degrades low step counts badly:
 
 ```shell
-python -m audiosr -i path/to/input.wav --ddim_steps 20 --discretize trailing
+audiosr -i path/to/input.wav --ddim_steps 20 --discretize trailing
 ```
 
-At the shipped 50 steps the shortfall is far smaller, and there the advantage
-did not survive a change of material: `trailing` measured better on piano and
-worse on speech. A difference that reverses with the material is not a basis for
-a default, so `uniform` stays, and this fork makes no general claim that
-`trailing` sounds better. Measure your own material before changing it.
+At 50 steps, `trailing` measured better on piano and worse on speech, so compare on your own material.
 
-For sampler design, quality metrics, and the developer benchmark harness, see
-[the design document](DESIGN.md#検証境界).
+### Output calibration
+
+Calibration tempers the model's measured 10–28 dB overshoot in the generated band. The package ships one at `audiosr.bundled_calibration_path()`; train your own with `tools/train_calibration.py`. The bundled predictor was trained on piano, synthesizer, and orchestra excerpts plus speech from the [つくよみちゃんコーパス](https://tyc.rei-yumesaki.net/material/corpus/) (CV.夢前黎) and [VCTK](https://datashare.ed.ac.uk/handle/10283/3443) (CC BY 4.0); no corpus audio is redistributed.
 
 ## Gradio demo
 
-The local Gradio demo is implemented in `app.py`:
+From a source checkout:
 
 ```shell
 python app.py
 ```
 
-Open the local URL printed by Gradio. The demo supports the `basic` and
-`speech` checkpoints, guidance scale, DDIM steps, deterministic seeds, and
-optional GPU chunk batching. Batch size defaults to 1 because larger batches
-use more accelerator memory. The active model is cached and reused until a
-different checkpoint is selected.
+Open the printed local URL. The demo offers both checkpoints, guidance scale, DDIM steps, seeds, and GPU chunk batching (default 1; larger batches use more memory). The active model is cached until you select another.
 
-## Troubleshooting and known limitations
+## Troubleshooting
 
-- **Out of memory:** keep Gradio batch size at 1, enable CLI chunking for long
-  files, or reduce the chunk duration.
-- **First run appears stalled:** each checkpoint is approximately 6.18 GB and
-  must be downloaded before inference starts. Later runs reuse the Hugging Face
-  cache.
-- **Unexpected high-frequency results:** AudioSR generates plausible detail;
-  it cannot recover the exact information removed from the source recording.
-- **MP3 or unusual cutoff patterns:** apply a clean low-pass filter first. See
-  [the upstream guidance](example/how_to_make_audiosr_work.md).
-- **DirectML:** it is not supported. Use CUDA, Apple MPS where compatible, or
-  CPU.
+- **Out of memory:** keep the Gradio batch size at 1, enable CLI chunking, or reduce the chunk duration.
+- **MP3 or unusual cutoff patterns:** apply a clean low-pass filter first.
 
-## Developer notes
+## Further reading
 
-To create aligned MP3 64/96/128 kbps training pairs from lossless recordings,
-see [Preparing training pairs](docs/training_pairs.md).
-For U-Net LoRA training and applying the resulting adapter, see
-[LoRA training](docs/lora_training.md).
+- [Preparing training pairs](docs/training_pairs.md): aligned MP3 64/96/128 kbps pairs from lossless recordings.
+- [LoRA training](docs/lora_training.md): U-Net LoRA training and applying the adapter.
+- [DESIGN.md](DESIGN.md): architecture, sampler design, quality metrics, and the benchmark harness.
+- [AGENTS.md](AGENTS.md): development checks, including optional ROCm hardware tests.
+- [LSD calculation pitfall](example/lsd_calculation_pitfall/README.md): why energy scaling matters for fair Log Spectral Distance evaluation.
+- [Original AudioSR training code](https://drive.google.com/file/d/1BaZuHbk1AfURX7SvkaD5_ZWLwun-wdpW/view?usp=drive_link) (upstream, reference only).
 
-For architecture and integration details, see [DESIGN.md](DESIGN.md).
-Development checks, including optional ROCm hardware tests, are documented in
-[AGENTS.md](AGENTS.md).
+## Citation
 
-## Cite our work
-
-If you find this repo useful, please consider citing:
 ```bibtex
 @inproceedings{liu2024audiosr,
   title={{AudioSR}: Versatile audio super-resolution at scale},

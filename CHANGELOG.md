@@ -6,6 +6,10 @@ The upstream project history before this fork remains available in the
 
 ## [Unreleased]
 
+### Removed
+
+- Removed the Windows `bin/audiosr.cmd` wrapper from source checkouts. Use `python -m audiosr` or the installed `audiosr` command.
+
 ## [1.0.5] - 2026-11-02
 
 ### Added
